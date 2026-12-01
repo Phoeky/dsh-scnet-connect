@@ -46,5 +46,10 @@ check('/status 使用默认注册状态', () => assert.match(source, /\/status',
 check('状态包含 error 字段', () => assert.match(source, /error: registrationError \?\? undefined/));
 check('状态包含 conflict 字段', () => assert.match(source, /conflict: registrationConflict \?\? undefined/));
 
+console.log('\n4. 刷新或切换模型后主动通知 DSH 刷新注册');
+check('rebuild 调用 registration.replace([PROVIDER_ID])', () =>
+  assert.match(source, /const rebuild = \(\) => \{[\s\S]{0,400}registration\.replace\(\[PROVIDER_ID\]\)/),
+);
+
 console.log(failures === 0 ? '\n结论：全部通过' : `\n结论：${failures} 项失败`);
 process.exitCode = failures === 0 ? 0 : 1;

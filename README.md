@@ -462,6 +462,7 @@ estimate.js:32             clampMaxTokensToContext → estimateContextTokens →
 | Token 用量重启后归零 | 1.3.0 的 bug（profile 名读错导致文件名漂移），1.3.1 已修。升级后首次启动会自动迁移旧的无后缀文件，累计数据不会丢 |
 | 报 `Cannot read properties of undefined (reading 'length')` | pi-ai 的 `sections` 处理缺陷（system 消息里某个 section 值为 `undefined` 时必崩）。1.3.2 起插件会在调用 pi-ai 前净化 context，不再出现；若在 1.3.1 及更早版本遇到，升级即可 |
 | 设置页显示「HTTP 404」，插件未注册 | provider 路由名 `scnet` 被别的 provider 占用了（常见：`llm-pi-ai` 手工配的 `providers.scnet`、旧包 `dsh-scnet` / `dsh-connect-scnet-plus`）。1.3.3 起设置页会直接显示原因和三步修复；旧版本只能看 `$DSH_HOME/scnet-connect-status*.json` 里的 `error` |
+| 取消勾选「只显示免费模型」后仍只有 `SCNet-Max` 或模型选择器未更新 | 1.3.4 起关闭「只显示免费模型」或点击「刷新模型」时，会直接调用网关 `GET /models` 获取实时模型列表（免客户端模式同样可用，并缓存到 `$DSH_HOME/scnet-connect-gateway-models.json`），同时通过 `registration.replace` 主动通知 DSH 刷新模型选择器 |
 
 ---
 
@@ -491,6 +492,7 @@ dsh plugin --profile desktop remove dsh-scnet-connect
 Remove-Item "$env:USERPROFILE\.dsh\scnet-connect-status*.json" -ErrorAction SilentlyContinue
 Remove-Item "$env:USERPROFILE\.dsh\scnet-connect-suspended.json" -ErrorAction SilentlyContinue
 Remove-Item "$env:USERPROFILE\.dsh\scnet-connect-preferences.json" -ErrorAction SilentlyContinue
+Remove-Item "$env:USERPROFILE\.dsh\scnet-connect-gateway-models.json" -ErrorAction SilentlyContinue
 Remove-Item "$env:USERPROFILE\.dsh\scnet-connect-usage*.json" -ErrorAction SilentlyContinue
 Remove-Item "$env:USERPROFILE\.dsh\scnet-session.json" -ErrorAction SilentlyContinue
 ```

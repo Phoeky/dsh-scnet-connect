@@ -75,6 +75,75 @@ try {
   } finally {
     globalThis.fetch = originalFetch;
   }
+
+  // 免客户端（无本地 models.json）+ 取消勾选仅免费模型：点击刷新从网关获取实时全量模型列表并持久化。
+  const missingPath = path.join(dir, 'absent-models.json');
+  const cachePath = path.join(dir, 'gateway-cache.json');
+  globalThis.fetch = async () =>
+    new Response(
+      JSON.stringify({
+        data: [
+          { id: 'DeepSeek-V4.1-Flash-1017' },
+          { id: 'Qwen4-Max' },
+          { id: 'SCNet-Max' },
+          { id: 'qwen4-max' }, // 重复大小写应被去重
+        ],
+      }),
+      { status: 200 },
+    );
+  try {
+    const remoteOnly = createModelCatalog({
+      modelsPath: missingPath,
+      gatewayCachePath: cachePath,
+      freeOnly: false,
+      resolveApiKey: () => 'test-key',
+    });
+    await remoteOnly.refresh();
+    assert.deepEqual(ids(remoteOnly), ['SCNet-Max', 'DeepSeek-V4.1-Flash-1017', 'Qwen4-Max']);
+    assert.equal(remoteOnly.snapshot().source, 'gateway');
+    assert.equal(remoteOnly.snapshot().error, undefined);
+    assert.equal(remoteOnly.snapshot().gateway.ok, true);
+    assert.equal(remoteOnly.snapshot().gateway.count, 4);
+    assert.equal(remoteOnly.models()[0].priceLabel, 'free');
+    assert.deepEqual(remoteOnly.models()[0].input, ['text', 'image']);
+    assert.equal(remoteOnly.models()[1].priceLabel, undefined);
+    console.log('✓ 免客户端关闭仅免费后，刷新可获取网关实时全量模型并置顶 SCNet-Max');
+
+    // 重启后通过持久化缓存恢复实时模型列表，不退回内置单模型。
+    const restarted = createModelCatalog({
+      modelsPath: missingPath,
+      gatewayCachePath: cachePath,
+      freeOnly: false,
+      resolveApiKey: () => '',
+    });
+    assert.deepEqual(ids(restarted), ['SCNet-Max', 'DeepSeek-V4.1-Flash-1017', 'Qwen4-Max']);
+    assert.equal(restarted.snapshot().source, 'gateway');
+    // 切回仅免费模式时，必须立即收窄为免费模型，不能泄露网关付费模型。
+    restarted.setFreeOnly(true);
+    assert.deepEqual(ids(restarted), ['SCNet-Max']);
+    console.log('✓ 持久化网关缓存重启可用，切回仅免费模式不泄露付费模型');
+
+    // 本地目录存在且陈旧时，刷新以网关实时列表为准，并叠加本地元数据 + 记录下线模型。
+    save([
+      { id: 'SCNet-Max', priceLabel: 'free', contextWindow: 1048576, input: ['text', 'image'] },
+      { id: 'Qwen4-Max', priceLabel: 'none', contextWindow: 262144, input: ['text', 'image'] },
+      { id: 'Legacy-Model', priceLabel: 'none' },
+    ]);
+    const merged = createModelCatalog({
+      modelsPath,
+      freeOnly: false,
+      resolveApiKey: () => 'test-key',
+    });
+    await merged.refresh();
+    assert.deepEqual(ids(merged), ['SCNet-Max', 'DeepSeek-V4.1-Flash-1017', 'Qwen4-Max']);
+    const qwen = merged.models().find((m) => m.id === 'Qwen4-Max');
+    assert.equal(qwen.contextWindow, 262144);
+    assert.deepEqual(qwen.input, ['text', 'image']);
+    assert.deepEqual(merged.snapshot().gateway.missing, ['Legacy-Model']);
+    console.log('✓ 有本地目录时，刷新可合并网关新增模型并保留本地元数据');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }
