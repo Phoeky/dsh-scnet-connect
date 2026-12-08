@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import {
   claimActivityOnce,
   createBenefitsManager,
+  earliestModelExpiry,
   formatZeroCreditMessage,
   isDailyTokenActivity,
   isQuotaFailure,
@@ -18,6 +19,7 @@ import {
   msUntilNextShanghaiMidnight,
   parseClaimedStatus,
   safeActivityLink,
+  selectAccountForScnetMax,
   shanghaiDateKey,
 } from '../lib/scnet-benefits.js';
 
@@ -336,6 +338,184 @@ try {
     const r = await claimActivityOnce({ cookies: { jsessionid: 'a', Token: 'b' }, activityId: '8pL1aTrZ' });
     assert.equal(r.ok, false);
     assert.equal(r.reason, 'expired');
+  });
+
+  console.log('\n5. 多账号选号（首选优先 + 最快到期自动切号）与全账号一键/自动领取');
+  await check('earliestModelExpiry 只看 SCNet-Max 且余额 > 0 的最早到期包', () => {
+    const res = earliestModelExpiry({
+      activeList: [
+        { model: 'GLM-5.3-Flash', balance: 100_000_000, expireTime: '2026-12-09T23:59:59' },
+        { model: 'SCNet-Max', balance: 0, expireTime: '2026-12-10T23:59:59' },
+        { model: 'SCNet-Max', balance: 30_000_000, expireTime: '2026-12-15T23:59:59' },
+        { model: 'SCNet-Max', balance: 10_000_000, expireTime: '2026-12-12T23:59:59' },
+      ],
+    });
+    assert.equal(res.expireTime, '2026-12-12T23:59:59');
+  });
+
+  await check('selectAccountForScnetMax：首选有余量选首选；首选归零自动切最快到期账号', () => {
+    const t12 = Date.parse('2026-12-12T23:59:59+08:00');
+    const t14 = Date.parse('2026-12-14T23:59:59+08:00');
+    const t15 = Date.parse('2026-12-15T23:59:59+08:00');
+
+    // 首选 A 有余量 → 选 A
+    const r1 = selectAccountForScnetMax({
+      preferredAccountId: 'A',
+      accountStates: [
+        { id: 'A', label: 'A', usable: true, scnetMaxBalance: 5_000_000, earliestExpiryMs: t15 },
+        { id: 'B', label: 'B', usable: true, scnetMaxBalance: 30_000_000, earliestExpiryMs: t12 },
+      ],
+    });
+    assert.equal(r1.selected?.id, 'A');
+    assert.equal(r1.reason, 'preferred');
+    assert.equal(r1.failover, false);
+
+    // 首选 A 余量为 0 → 在 B(14日)、C(12日)、D(12日但余额更大) 中选最快到期且余额较小的 C
+    const r2 = selectAccountForScnetMax({
+      preferredAccountId: 'A',
+      accountStates: [
+        { id: 'A', label: 'A', usable: true, scnetMaxBalance: 0, earliestExpiryMs: Infinity },
+        { id: 'B', label: 'B', usable: true, scnetMaxBalance: 30_000_000, earliestExpiryMs: t14 },
+        { id: 'D', label: 'D', usable: true, scnetMaxBalance: 25_000_000, earliestExpiryMs: t12 },
+        { id: 'C', label: 'C', usable: true, scnetMaxBalance: 10_000_000, earliestExpiryMs: t12 },
+      ],
+    });
+    assert.equal(r2.selected?.id, 'C');
+    assert.equal(r2.reason, 'failover-earliest-expiry');
+    assert.equal(r2.failover, true);
+
+    // 全部余量为 0 → all-exhausted
+    const r3 = selectAccountForScnetMax({
+      preferredAccountId: 'A',
+      accountStates: [
+        { id: 'A', label: 'A', usable: true, scnetMaxBalance: 0 },
+        { id: 'B', label: 'B', usable: true, scnetMaxBalance: 0 },
+      ],
+    });
+    assert.equal(r3.selected, null);
+    assert.equal(r3.reason, 'all-exhausted');
+  });
+
+  await check('多账号管理器：resolveRouteForScnetMax 自动切最快到期、markAccountExhausted 二次切号、一键全领', async () => {
+    const accountData = {
+      A: {
+        claimed: false,
+        balance: 0,
+        expireTime: undefined,
+      },
+      B: {
+        claimed: false,
+        balance: 30_000_000,
+        expireTime: '2026-12-15T23:59:59',
+      },
+      C: {
+        claimed: true,
+        balance: 15_000_000,
+        expireTime: '2026-12-11T23:59:59',
+      },
+    };
+    const claimLog = [];
+    globalThis.fetch = async (url, init = {}) => {
+      const u = String(url);
+      const token = init.headers?.Token || '';
+      const accId = token.replace('tok-', '');
+      const state = accountData[accId];
+      if (!state) throw new Error(`unknown token: ${token}`);
+
+      if (u.endsWith('/acx/operation/market/activity/published/list')) {
+        return jsonResponse({
+          code: '0',
+          data: {
+            records: [
+              {
+                marketActivityId: '8pL1aTrZ',
+                activityName: '客户端每日领取Token活动',
+                status: 'enable',
+                activityGoals: '每日免费领 3000 万 Tokens',
+                plainActivityContent: '适用于SCNet-Max模型，领取后7天内有效。',
+                contentLinkExtra: '每日领取',
+                hasResource: true,
+                eligible: true,
+              },
+            ],
+            total: 1,
+            current: 1,
+            pages: 1,
+          },
+        });
+      }
+      if (u.endsWith('/acx/market/coupon/redeem-status')) {
+        return jsonResponse({ code: '0', data: { activityCode: '8pL1aTrZ', status: state.claimed ? 20 : 0 } });
+      }
+      if (u.endsWith('/acx/market/coupon/claim-and-redeem')) {
+        claimLog.push(accId);
+        state.claimed = true;
+        state.balance += 30_000_000;
+        state.expireTime = state.expireTime || '2026-12-15T23:59:59';
+        return jsonResponse({ code: '0', msg: 'success', data: true });
+      }
+      if (u.includes('/acx/user/customer/group/curuser-group-list')) {
+        return jsonResponse({ code: '0', data: [{ isGroupLeader: 'Leader', accountId: `acc-${accId}` }] });
+      }
+      if (u.endsWith('/acx/charge/account/llmapi/resource/list/statistics')) {
+        return jsonResponse({
+          code: '0',
+          data: {
+            totalBalance: String(state.balance),
+            totalPurchaseCount: String(state.balance),
+            totalUsed: '0',
+            list:
+              state.balance > 0
+                ? [
+                    {
+                      id: `pkg-${accId}`,
+                      resourceId: 'SCNet-Max',
+                      balance: String(state.balance),
+                      purchaseCount: String(state.balance),
+                      status: 'enable',
+                      expireTime: state.expireTime,
+                    },
+                  ]
+                : [],
+          },
+        });
+      }
+      throw new Error(`unexpected url: ${u}`);
+    };
+
+    const multi = createBenefitsManager({
+      getAccounts: () => [
+        { id: 'A', label: '账号A', preferred: true, hasKey: true, cookies: { jsessionid: 's-A', Token: 'tok-A' } },
+        { id: 'B', label: '账号B', preferred: false, hasKey: true, cookies: { jsessionid: 's-B', Token: 'tok-B' } },
+        { id: 'C', label: '账号C', preferred: false, hasKey: true, cookies: { jsessionid: 's-C', Token: 'tok-C' } },
+      ],
+      autoClaim: false,
+      enableTimer: false,
+    });
+
+    // 首选 A 余量为 0 → 自动选择最快到期的 C（12月11日 < 12月15日），且不改首选
+    const route1 = await multi.resolveRouteForScnetMax();
+    assert.equal(route1.selectedAccountId, 'C');
+    assert.equal(route1.failover, true);
+    assert.equal(route1.preferredAccountId, 'A');
+
+    // 若 C 也耗尽了 → 立刻切换到次快到期的 B
+    multi.markAccountExhausted('C');
+    const route2 = await multi.resolveRouteForScnetMax({ excludeIds: ['C'] });
+    assert.equal(route2.selectedAccountId, 'B');
+    assert.equal(route2.failover, true);
+
+    // 一键领取全部账号：应只领尚未领的 A 和 B，跳过已领的 C
+    const claimAllRes = await multi.claim();
+    assert.equal(claimAllRes.ok, true);
+    assert.deepEqual(claimLog, ['A', 'B']);
+    // 首选 A 领到 3000 万后，下次路由自动切回首选 A！
+    const route3 = await multi.resolveRouteForScnetMax();
+    assert.equal(route3.selectedAccountId, 'A');
+    assert.equal(route3.failover, false);
+    assert.equal(route3.reason, 'preferred');
+
+    multi.dispose();
   });
 
   manager.dispose();
