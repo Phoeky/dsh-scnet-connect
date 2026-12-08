@@ -8,11 +8,12 @@
 
 - **零客户端**：不装 SCNet 桌面客户端，用手机短信登录即可使用
 - **零配置**：装了客户端的话，自动读凭据、自动发现免费模型
-- **设置页管理**：账号、登录、模型开关都在 DSH 设置里
+- **每日免费领 3000 万 Tokens（2.0.0 起）**：设置页直接查看 `SCNet-Max` 专属免费余量、一键领取每日免费 3000 万 Tokens，支持勾选「每日自动领取」（启动及每日北京时间 0 点后自动领）；当 `SCNet-Max` 免费余量 `<= 0` 时调用会自动拦截并给出中文领取提示，避免返回源端报错或误扣余额
+- **设置页管理**：账号、登录、活动福利、模型开关都在 DSH 设置里
 - **1M 上下文**：`SCNet-Max` 按平台真实能力声明 `contextWindow: 1048576` / `maxTokens: 131072`（实测 104.5 万 token 输入通过、1.06M 被拒；同样的直连调用方式见 [`tools/repro/scnet-chat.mjs`](tools/repro/scnet-chat.mjs)）
 - **抖动自愈**：平台偶发的 `503 + 10008`（路由切换）、**流中途被掐断**（`The response stream was interrupted`）、以及偶发的 `400 + 10013` 都会被归一化成可重试错误，自动退避重试而不是整轮失败
 - **用量可见**：设置页按 M 显示累计输入/输出 token、缓存命中率与最近一次请求（不走新路由，数据只在本机）
-- **对话页账号徽标**：选中 SCNet 模型后，输入框左侧显示当前账号或「未登录」，点一下直接打开本插件设置页
+- **对话页账号徽标**：选中 SCNet 模型后，输入框左侧显示当前账号或「未登录」（有待领每日福利时高亮提示「待领福利」），点一下直接打开本插件设置页
 
 ![设置页](https://raw.githubusercontent.com/Phoeky/dsh-scnet-connect/master/.github/assets/settings.png)
 
@@ -443,6 +444,19 @@ estimate.js:32             clampMaxTokensToContext → estimateContextTokens →
 2. 停用其它同样注册 `scnet` 的插件；
 3. 在插件管理器里把 `include:scnet-connect` 关掉再开启（或重启 DSH），让本插件重新注册。
 
+### 关于每日免费领 3000 万 Tokens 与零余量拦截（2.0.0 起）
+
+2026 年 12 月 8 日起，SCNet 将 `SCNet-Max` 的免费使用政策调整为**每日免费领 3000 万 Tokens**（领取后 7 天内有效；不领取时直接调用会报错或触发余额扣费，见 [issue #2](https://github.com/Phoeky/dsh-scnet-connect/issues/2)、[issue #3](https://github.com/Phoeky/dsh-scnet-connect/issues/3)）。
+
+2.0.0 起插件内置了完整的查询、领取与防误扣能力：
+
+- **设置页「活动福利与免费额度」卡片**：只保留每日 3000 万 Tokens 活动（过滤无关促销），展示 **`SCNet-Max` 专属免费余量**（不被 `GLM-5.3-Flash` 等其他模型的专属量包干扰）、生效额度包与过期日期，提供 **「立即领取」** 与 **「刷新」** 按钮；
+- **每日自动领取（可选）**：勾选「每日自动领取免费额度」后，插件在启动时及每日北京时间 00:00 后自动领取符合条件的每日免费额度（偏好持久化到 `$DSH_HOME/scnet-connect-preferences.json`）；
+- **对话页待领提示**：有可领的每日免费额度时，对话输入框左侧徽标高亮显示「SCNet · 待领福利」，点击直达设置页；
+- **零余量调用拦截提示**：调用 `SCNet-Max` 时若检测到 `SCNet-Max` 专属免费余量 `<= 0`（或上游返回配额/余额不足），直接以专属非重试错误码 `SCNET_FREE_CREDIT_EMPTY` 拦截，在聊天区直接显示清晰的中文领取指引（不再被 DSH 默认覆盖为「当前请求的额度已用尽」，也不触发无意义重试或误扣账户余额）。
+
+> 注意：查询和领取免费额度依赖 SCNet 平台登录会话（Cookie）。如果本机仅配置了明文 `apiKey` 或仅读取客户端凭据，请在设置页完成一次「免客户端登录（短信验证码）」后即可在插件内直接领取。
+
 ---
 
 ## 故障排查
@@ -463,6 +477,7 @@ estimate.js:32             clampMaxTokensToContext → estimateContextTokens →
 | 报 `Cannot read properties of undefined (reading 'length')` | pi-ai 的 `sections` 处理缺陷（system 消息里某个 section 值为 `undefined` 时必崩）。1.3.2 起插件会在调用 pi-ai 前净化 context，不再出现；若在 1.3.1 及更早版本遇到，升级即可 |
 | 设置页显示「HTTP 404」，插件未注册 | provider 路由名 `scnet` 被别的 provider 占用了（常见：`llm-pi-ai` 手工配的 `providers.scnet`、旧包 `dsh-scnet` / `dsh-connect-scnet-plus`）。1.3.3 起设置页会直接显示原因和三步修复；旧版本只能看 `$DSH_HOME/scnet-connect-status*.json` 里的 `error` |
 | 取消勾选「只显示免费模型」后仍只有 `SCNet-Max` 或模型选择器未更新 | 1.3.4 起关闭「只显示免费模型」或点击「刷新模型」时，会直接调用网关 `GET /models` 获取实时模型列表（免客户端模式同样可用，并缓存到 `$DSH_HOME/scnet-connect-gateway-models.json`），同时通过 `registration.replace` 主动通知 DSH 刷新模型选择器 |
+| 调用 `SCNet-Max` 提示免费余量为 0 / 额度已用尽 | 2026-12-08 起需每日领取 3000 万 Tokens 免费额度。2.0.0 起可在「设置 → SCNet Connect」的「活动福利与免费额度」卡片点击「立即领取」（或勾选「每日自动领取免费额度」）；调用 `SCNet-Max` 且专属免费余量 `<= 0` 时会直接拦截并提示领取 |
 
 ---
 
@@ -521,12 +536,14 @@ node tools/check.mjs            # 自检：凭据、模型目录、账号
 node tools/check.mjs --live     # 额外请求一次 /models
 npm run check:fetch             # 错误归一化 + 归类 + 流中断改写（离线，无需凭据）
 npm run check:catalog           # 模型目录刷新竞态与网关过滤（离线，无需凭据）
-npm run check:offline           # 请求/HTTP 413/登录/token 用量/模型目录全部回归（离线，无需凭据）
+npm run check:benefits          # 每日免费额度活动过滤、领取复查与模型余量隔离（离线，无需凭据）
+npm run check:offline           # 请求/HTTP 413/登录/token 用量/模型目录/活动福利全部回归（离线，无需凭据）
 ```
 
 ```text
-lib/index.js            插件入口：注册 provider、设置页路由
-lib/client.js           浏览器侧：设置页卡片 + 输入框账号徽标
+lib/index.js            插件入口：注册 provider、免费余量守卫、设置页路由
+lib/client.js           浏览器侧：设置页卡片（含活动福利领取）+ 输入框账号徽标
+lib/scnet-benefits.js   每日免费 3000 万 Tokens 活动查询、领取、自动领取与免费余量统计
 lib/scnet-fetch.js      上游抖动归一化（5xx 伪 invalid_request、流中途中断）
 lib/scnet-login.js      免客户端登录状态机
 lib/scnet-platform.js   平台接口封装
@@ -538,6 +555,7 @@ lib/scnet-models.js     模型描述符
 lib/scnet-usage.js      token 用量记录与 pi-ai 事件包装
 lib/scnet-usage-path.js 用量/诊断文件路径、profile 名解析与旧文件迁移
 tools/fake-gateway.mjs  本地假网关（前 N 次 chat 返回 503/10008，用于复现重试）
+tools/check-benefits.mjs 活动过滤、领取复查、自动领取与 SCNet-Max 专属余量断言
 tools/check-interrupt.mjs 流中途中断的改写与边界（含字节级一致性、CRLF）
 tools/check-http.mjs    请求体超限必须收到 413 / HEAD 语义
 tools/check-login.mjs   登录网络异常、注册 via、pending 复位
