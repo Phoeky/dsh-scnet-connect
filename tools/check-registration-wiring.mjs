@@ -37,7 +37,8 @@ check('注册块没有裸 return（提前中断）', () => assert.doesNotMatch(r
 check('catch 里仍写诊断快照', () => assert.match(registerBlock, /writeStatus\(await buildStatus\(\)\)/));
 
 console.log('\n2. 设置页路由无条件注册');
-check('ctx.inject 在注册块之后', () => assert.match(statusBlock, /ctx\.inject\?\.\(\['webServer'\]/));
+check('路由依赖宿主连接服务', () => assert.match(statusBlock, /ctx\.inject\?\.\(\['webServer', 'connection'\]/));
+check('准入失败时不得执行业务处理器', () => assert.match(statusBlock, /requestRejection\(req\);\s*if \(rejection !== undefined\) \{\s*sendJson\(res, rejection,[^\n]+\n\s*return;[\s\S]*?await handler\(req, res\)/));
 check('路由注册不依赖 registration 变量', () => assert.doesNotMatch(statusBlock, /if \(registration\)/));
 
 console.log('\n3. 状态按真实注册结果输出');
