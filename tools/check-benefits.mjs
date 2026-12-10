@@ -17,6 +17,7 @@ import {
   isQuotaFailure,
   modelFreeBalance,
   msUntilNextShanghaiMidnight,
+  normalizeAccountRoutingMode,
   parseClaimedStatus,
   safeActivityLink,
   selectAccountForScnetMax,
@@ -396,6 +397,75 @@ try {
     assert.equal(r3.reason, 'all-exhausted');
   });
 
+  await check('账号路由策略：首选优先 vs 最快到期优先（忽略首选）', () => {
+    const t11 = Date.parse('2026-12-11T23:59:59+08:00');
+    const t12 = Date.parse('2026-12-12T23:59:59+08:00');
+    const t15 = Date.parse('2026-12-15T23:59:59+08:00');
+
+    const states = [
+      // 首选 A 有余量，但到期最晚
+      { id: 'A', label: 'A', usable: true, scnetMaxBalance: 5_000_000, earliestExpiryMs: t15 },
+      { id: 'B', label: 'B', usable: true, scnetMaxBalance: 30_000_000, earliestExpiryMs: t12 },
+      { id: 'C', label: 'C', usable: true, scnetMaxBalance: 10_000_000, earliestExpiryMs: t11 },
+    ];
+
+    // 首选优先：首选有余量 → 选首选
+    const preferredFirst = selectAccountForScnetMax({
+      preferredAccountId: 'A',
+      mode: 'preferred-first',
+      accountStates: states,
+    });
+    assert.equal(preferredFirst.selected?.id, 'A');
+    assert.equal(preferredFirst.reason, 'preferred');
+    assert.equal(preferredFirst.failover, false);
+    assert.equal(preferredFirst.mode, 'preferred-first');
+
+    // 最快到期优先：忽略首选 → 选最快到期的 C（12月11日）
+    const earliestFirst = selectAccountForScnetMax({
+      preferredAccountId: 'A',
+      mode: 'earliest-expiry-first',
+      accountStates: states,
+    });
+    assert.equal(earliestFirst.selected?.id, 'C');
+    assert.equal(earliestFirst.reason, 'earliest-expiry-first');
+    assert.equal(earliestFirst.failover, true);
+    assert.equal(earliestFirst.mode, 'earliest-expiry-first');
+
+    // 最快到期优先：首选本身就是最快到期 → 仍算首选，非故障转移
+    const earliestIsPreferred = selectAccountForScnetMax({
+      preferredAccountId: 'C',
+      mode: 'earliest-expiry-first',
+      accountStates: states,
+    });
+    assert.equal(earliestIsPreferred.selected?.id, 'C');
+    assert.equal(earliestIsPreferred.failover, false);
+
+    // 最快到期优先：全部耗尽 → all-exhausted
+    const exhausted = selectAccountForScnetMax({
+      preferredAccountId: 'A',
+      mode: 'earliest-expiry-first',
+      accountStates: [
+        { id: 'A', label: 'A', usable: true, scnetMaxBalance: 0 },
+        { id: 'B', label: 'B', usable: true, scnetMaxBalance: 0 },
+      ],
+    });
+    assert.equal(exhausted.selected, null);
+    assert.equal(exhausted.reason, 'all-exhausted');
+
+    // 未知/非法策略值安全回落到首选优先
+    assert.equal(normalizeAccountRoutingMode('earliest-expiry-first'), 'earliest-expiry-first');
+    assert.equal(normalizeAccountRoutingMode('preferred-first'), 'preferred-first');
+    assert.equal(normalizeAccountRoutingMode('bogus'), 'preferred-first');
+    assert.equal(normalizeAccountRoutingMode(undefined), 'preferred-first');
+    const fallback = selectAccountForScnetMax({
+      preferredAccountId: 'A',
+      mode: 'bogus',
+      accountStates: states,
+    });
+    assert.equal(fallback.mode, 'preferred-first');
+    assert.equal(fallback.selected?.id, 'A');
+  });
+
   await check('多账号管理器：resolveRouteForScnetMax 自动切最快到期、markAccountExhausted 二次切号、一键全领', async () => {
     const accountData = {
       A: {
@@ -514,6 +584,106 @@ try {
     assert.equal(route3.selectedAccountId, 'A');
     assert.equal(route3.failover, false);
     assert.equal(route3.reason, 'preferred');
+
+    multi.dispose();
+  });
+
+  await check('多账号管理器：切换为「最快到期优先」后忽略首选账号', async () => {
+    const accountData = {
+      A: { claimed: true, balance: 30_000_000, expireTime: '2026-12-15T23:59:59' },
+      B: { claimed: true, balance: 30_000_000, expireTime: '2026-12-14T23:59:59' },
+      C: { claimed: true, balance: 15_000_000, expireTime: '2026-12-11T23:59:59' },
+    };
+    globalThis.fetch = async (url, init = {}) => {
+      const u = String(url);
+      const accId = (init.headers?.Token || '').replace('tok-', '');
+      const state = accountData[accId];
+      if (!state) throw new Error(`unknown token: ${accId}`);
+
+      if (u.endsWith('/acx/operation/market/activity/published/list')) {
+        return jsonResponse({
+          code: '0',
+          data: {
+            records: [
+              {
+                marketActivityId: '8pL1aTrZ',
+                activityName: '客户端每日领取Token活动',
+                status: 'enable',
+                activityGoals: '每日免费领 3000 万 Tokens',
+                plainActivityContent: '适用于SCNet-Max模型，领取后7天内有效。',
+                contentLinkExtra: '每日领取',
+                hasResource: true,
+                eligible: true,
+              },
+            ],
+            total: 1,
+            current: 1,
+            pages: 1,
+          },
+        });
+      }
+      if (u.endsWith('/acx/market/coupon/redeem-status')) {
+        return jsonResponse({ code: '0', data: { activityCode: '8pL1aTrZ', status: state.claimed ? 20 : 0 } });
+      }
+      if (u.includes('/acx/user/customer/group/curuser-group-list')) {
+        return jsonResponse({ code: '0', data: [{ isGroupLeader: 'Leader', accountId: `acc-${accId}` }] });
+      }
+      if (u.endsWith('/acx/charge/account/llmapi/resource/list/statistics')) {
+        return jsonResponse({
+          code: '0',
+          data: {
+            totalBalance: String(state.balance),
+            totalPurchaseCount: String(state.balance),
+            totalUsed: '0',
+            list: [
+              {
+                id: `pkg-${accId}`,
+                resourceId: 'SCNet-Max',
+                balance: String(state.balance),
+                purchaseCount: String(state.balance),
+                status: 'enable',
+                expireTime: state.expireTime,
+              },
+            ],
+          },
+        });
+      }
+      throw new Error(`unexpected url: ${u}`);
+    };
+
+    const multi = createBenefitsManager({
+      getAccounts: () => [
+        { id: 'A', label: '账号A', preferred: true, hasKey: true, cookies: { jsessionid: 's-A', Token: 'tok-A' } },
+        { id: 'B', label: '账号B', preferred: false, hasKey: true, cookies: { jsessionid: 's-B', Token: 'tok-B' } },
+        { id: 'C', label: '账号C', preferred: false, hasKey: true, cookies: { jsessionid: 's-C', Token: 'tok-C' } },
+      ],
+      autoClaim: false,
+      enableTimer: false,
+    });
+
+    // 默认首选优先 → 选首选 A
+    const preferred = await multi.resolveRouteForScnetMax();
+    assert.equal(preferred.mode, 'preferred-first');
+    assert.equal(preferred.selectedAccountId, 'A');
+    assert.equal(preferred.failover, false);
+
+    // 切换为最快到期优先 → 忽略首选，选最快到期的 C（12月11日）
+    assert.equal(multi.setAccountRoutingMode('earliest-expiry-first'), 'earliest-expiry-first');
+    assert.equal(multi.accountRoutingMode, 'earliest-expiry-first');
+    const earliest = await multi.resolveRouteForScnetMax();
+    assert.equal(earliest.mode, 'earliest-expiry-first');
+    assert.equal(earliest.selectedAccountId, 'C');
+    assert.equal(earliest.reason, 'earliest-expiry-first');
+    assert.equal(earliest.failover, true);
+    // 首选设置不受影响
+    assert.equal(earliest.preferredAccountId, 'A');
+    assert.equal(multi.snapshot().accountRoutingMode, 'earliest-expiry-first');
+    assert.equal(multi.snapshot().routing.mode, 'earliest-expiry-first');
+
+    // 非法值回落到首选优先
+    assert.equal(multi.setAccountRoutingMode('nope'), 'preferred-first');
+    const back = await multi.resolveRouteForScnetMax();
+    assert.equal(back.selectedAccountId, 'A');
 
     multi.dispose();
   });
