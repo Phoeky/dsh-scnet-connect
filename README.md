@@ -491,6 +491,7 @@ estimate.js:32             clampMaxTokensToContext → estimateContextTokens →
 | 模型选择器里没有 SCNet Connect | 确认插件已装、profile 的 `dsh.profile.bundles` 里有 `dsh-scnet-connect`，然后触发热重载或重启 DSH |
 | 设置页没有 SCNet Connect | 检查插件是否启用，以及 DSH 是否满足当前版本要求 |
 | 升级 DSH 后设置页显示 `HTTP 404` / `HTTP 405`，但 provider 已注册 | 旧插件依赖已移除的 `connection.requestRejection`，导致设置页接口没有挂载。2.2.2 起改用 WebServer 的 `auth: 'required'` 与 owner Peer 校验；升级并重新加载插件即可，无需删除账号会话 |
+| 在支持图片的模型中发送图片时报 `Image request maxImageBytes must be a positive integer` | 2.2.3 起为 PiAi profile 补齐默认的每图预算分摊数；升级后重试即可。失败发生在本地图片预处理阶段，不表示 SCNet 登录态或图片服务端请求失败 |
 | 没有可用模型 | 点「刷新模型」；免客户端模式下登录成功后会自动刷新 |
 | 报 `No API key for provider: scnet` | 没有可用凭据：去设置页登录，或装客户端并登录一次 |
 | 提示「平台会话已过期」 | 在设置页重新登录一次 |
@@ -587,6 +588,7 @@ tools/check-benefits.mjs 活动过滤、领取复查、自动领取与 SCNet-Max
 tools/check-interrupt.mjs 流中途中断的改写与边界（含字节级一致性、CRLF）
 tools/check-http.mjs    请求体超限必须收到 413 / HEAD 语义
 tools/check-route-auth.mjs 新旧宿主准入、owner 权限、拒绝请求与方法校验
+tools/check-image-budget.mjs DSH 0.3 PiAi 图片预算参数完整性与正数校验
 tools/check-login.mjs   登录网络异常、注册 via、pending 复位
 tools/check-usage.mjs   用量累加/持久化/中断计数/文件迁移（45 项断言）
 ```
