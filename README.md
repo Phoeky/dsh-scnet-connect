@@ -490,6 +490,7 @@ estimate.js:32             clampMaxTokensToContext → estimateContextTokens →
 | --- | --- |
 | 模型选择器里没有 SCNet Connect | 确认插件已装、profile 的 `dsh.profile.bundles` 里有 `dsh-scnet-connect`，然后触发热重载或重启 DSH |
 | 设置页没有 SCNet Connect | 检查插件是否启用，以及 DSH 是否满足当前版本要求 |
+| 升级 DSH 后设置页显示 `HTTP 404` / `HTTP 405`，但 provider 已注册 | 旧插件依赖已移除的 `connection.requestRejection`，导致设置页接口没有挂载。2.2.2 起改用 WebServer 的 `auth: 'required'` 与 owner Peer 校验；升级并重新加载插件即可，无需删除账号会话 |
 | 没有可用模型 | 点「刷新模型」；免客户端模式下登录成功后会自动刷新 |
 | 报 `No API key for provider: scnet` | 没有可用凭据：去设置页登录，或装客户端并登录一次 |
 | 提示「平台会话已过期」 | 在设置页重新登录一次 |
@@ -512,8 +513,8 @@ estimate.js:32             clampMaxTokensToContext → estimateContextTokens →
 - **不接收账号密码**：只走短信验证码，密码从不经过插件。
 - 登录会话存于 `$DSH_HOME/scnet-session.json`，创建时按 `0600` 打开、退出登录即删除。Windows 上 `chmod` 只切只读位，实际可读性由该目录的 ACL 决定，请自行确认 ACL 没有放开。
 - **这两样东西等价于你的账号权限**：不要复制给他人，不要提交进仓库。
-- 插件只在本机回环地址上暴露设置页路由，响应里**不返回** Key / Cookie / 验证码明文（只给掩码 `sk-NTM4L…MjM=`）。
-- 自 2.1.1 起，所有设置页 HTTP 路由在执行业务前调用 DSH 宿主的 `connection.requestRejection`，由宿主检查请求来源和浏览器身份；宿主不提供该能力时，不挂载设置页接口。请勿将本机 DSH 端口直接暴露给不受信任的网络。
+- 设置页路由使用 DSH 宿主的监听地址与访问控制，凭据摘要**不返回** Key / Cookie 明文（只给掩码 `sk-NTM4L…MjM=`）；验证码接口仅向通过认证的管理页面返回验证码图片。
+- 2.2.2 起，所有设置页 HTTP 路由显式声明 `auth: 'required'`，由 WebServer 检查请求来源和浏览器身份，插件进一步要求 owner Peer。旧宿主保留 `connection.requestRejection` 校验；缺少可用准入能力时返回 503。请勿将本机 DSH 端口直接暴露给不受信任的网络。
 - 2.1.1 将凭据摘要、短信登录和多账号管理合并为设置页顶部的「账号与凭据」卡片。
 - 若用 `apiKey` 配置项，它以明文存在 profile 的 `cordis.patch.yml` 里，请自行控制权限。
 
@@ -585,6 +586,7 @@ tools/fake-gateway.mjs  本地假网关（前 N 次 chat 返回 503/10008，用�
 tools/check-benefits.mjs 活动过滤、领取复查、自动领取与 SCNet-Max 专属余量断言
 tools/check-interrupt.mjs 流中途中断的改写与边界（含字节级一致性、CRLF）
 tools/check-http.mjs    请求体超限必须收到 413 / HEAD 语义
+tools/check-route-auth.mjs 新旧宿主准入、owner 权限、拒绝请求与方法校验
 tools/check-login.mjs   登录网络异常、注册 via、pending 复位
 tools/check-usage.mjs   用量累加/持久化/中断计数/文件迁移（45 项断言）
 ```
