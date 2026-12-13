@@ -1,6 +1,6 @@
 {
   "name": "dsh-scnet-connect",
-  "version": "2.2.1",
+  "version": "2.2.2",
   "description": "把 SCNet 模型接入 DeepSeek Harness，可免客户端登录，使用免费模型（SCNet-Max，基座基本可确定为 DeepSeek Flash）",
   "type": "module",
   "main": "./lib/index.js",
@@ -50,7 +50,7 @@
   "scripts": {
     "check": "node tools/check.mjs",
     "check:fetch": "node tools/check-fetch.mjs && node tools/check-classify.mjs && node tools/check-interrupt.mjs",
-    "check:http": "node tools/check-http.mjs",
+    "check:http": "node tools/check-http.mjs && node tools/check-route-auth.mjs",
     "check:login": "node tools/check-login.mjs",
     "check:usage": "node tools/check-usage.mjs",
     "check:catalog": "node tools/check-catalog.mjs",
@@ -72,4 +72,3 @@
     "registry": "https://registry.npmjs.org/"
   }
 }
-

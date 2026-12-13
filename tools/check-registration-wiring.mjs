@@ -38,7 +38,8 @@ check('catch 里仍写诊断快照', () => assert.match(registerBlock, /writeSta
 
 console.log('\n2. 设置页路由无条件注册');
 check('路由依赖宿主连接服务', () => assert.match(statusBlock, /ctx\.inject\?\.\(\['webServer', 'connection'\]/));
-check('准入失败时不得执行业务处理器', () => assert.match(statusBlock, /requestRejection\(req\);\s*if \(rejection !== undefined\) \{\s*sendJson\(res, rejection,[^\n]+\n\s*return;[\s\S]*?await handler\(req, res\)/));
+check('管理路由统一使用认证包装器', () => assert.match(statusBlock, /webServer\.register\(createSettingsRoute\(child\.connection/));
+check('不再因旧准入方法缺失而跳过所有路由', () => assert.doesNotMatch(statusBlock, /requestRejection/));
 check('路由注册不依赖 registration 变量', () => assert.doesNotMatch(statusBlock, /if \(registration\)/));
 
 console.log('\n3. 状态按真实注册结果输出');
