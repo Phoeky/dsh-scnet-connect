@@ -1,6 +1,6 @@
 {
   "name": "dsh-scnet-connect",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "把 SCNet 模型接入 DeepSeek Harness，可免客户端登录，使用免费模型（SCNet-Max，基座基本可确定为 DeepSeek Flash）",
   "type": "module",
   "main": "./lib/index.js",
@@ -28,7 +28,7 @@
   "license": "MIT",
   "engines": {
     "node": "^22.19.0 || >=24.0.0",
-    "dsh": ">=0.2.0-rc.1 <0.3.0-0 || >=0.2.1-rc.1 <0.2.2-0 || >=0.2.2-rc.1 <0.2.3-0 || >=0.2.3-rc.1 <0.3.0-0"
+    "dsh": ">=0.3.0-rc.1"
   },
   "dsh": {
     "bundle": {
@@ -36,16 +36,16 @@
     },
     "client": {
       "inject": [
-        "@deepseek-ai/dsh-client-ui-settings"
+        "@deepseek-ai/dsh-client-ui-settings-general"
       ],
       "platform": "web"
     }
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-llm": ">=0.2.0-rc.1 <0.3.0-0 || >=0.2.1-rc.1 <0.2.2-0 || >=0.2.2-rc.1 <0.2.3-0 || >=0.2.3-rc.1 <0.3.0-0",
-    "@deepseek-ai/dsh-llm-pi-ai": ">=0.2.0-rc.1 <0.3.0-0 || >=0.2.1-rc.1 <0.2.2-0 || >=0.2.2-rc.1 <0.2.3-0 || >=0.2.3-rc.1 <0.3.0-0",
+    "@deepseek-ai/dsh-llm": ">=0.3.0-rc.1",
+    "@deepseek-ai/dsh-llm-pi-ai": ">=0.3.0-rc.1",
     "@deepseek-ai/schemastery": ">=3.18.4 <4.0.0",
-    "@earendil-works/pi-ai": ">=1.0.0 <2.0.0"
+    "@earendil-works/pi-ai": ">=1.9.0 <2.0.0"
   },
   "scripts": {
     "check": "node tools/check.mjs",
@@ -72,5 +72,4 @@
     "registry": "https://registry.npmjs.org/"
   }
 }
-
 
