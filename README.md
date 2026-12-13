@@ -489,7 +489,7 @@ estimate.js:32             clampMaxTokensToContext → estimateContextTokens →
 | 现象 | 处理 |
 | --- | --- |
 | 模型选择器里没有 SCNet Connect | 确认插件已装、profile 的 `dsh.profile.bundles` 里有 `dsh-scnet-connect`，然后触发热重载或重启 DSH |
-| 设置页没有 SCNet Connect | 需要 DSH `0.2.2` 及以上（`settings.section` slot） |
+| 设置页没有 SCNet Connect | 检查插件是否启用，以及 DSH 是否满足当前版本要求 |
 | 没有可用模型 | 点「刷新模型」；免客户端模式下登录成功后会自动刷新 |
 | 报 `No API key for provider: scnet` | 没有可用凭据：去设置页登录，或装客户端并登录一次 |
 | 提示「平台会话已过期」 | 在设置页重新登录一次 |
@@ -550,7 +550,7 @@ Remove-Item "$env:USERPROFILE\.dsh\scnet-session.json" -ErrorAction SilentlyCont
 - 「免费」是平台侧的**限时**政策，不是永久免费；本插件不提供额度，也不绕过计费。
 - 插件内**不提供微信扫码**（平台二维码接口对非微信客户端恒返回 402）。
 - 用的是未公开的客户端内部接口，SCNet 客户端升级后可能变化。
-- 模型功能要求 DSH `>=0.2.0-rc.1`；**设置页**需要 `0.2.2` 及以上（`settings.section` slot）。低版本上模型照常可用，只是没有设置页卡片，登录要在配置里指定 `apiKey`。
+- 从插件 `2.2.1` 起要求 DSH `0.3.0` 或以上正式版，也支持从 `0.3.0-rc.1` 起的 0.3.0 候选版。DSH `0.2.x` 用户请保留插件 `2.2.0`。
 - 上下文窗口按平台实测值声明 1M，但单次请求的 `prompt + max_tokens` 仍受 1,048,576 总量约束；DSH 的自动压缩阈值通常留有余量，若手动调大压缩阈值，接近上限的长对话可能被上游以 `10013` 拒绝。
 
 ---
