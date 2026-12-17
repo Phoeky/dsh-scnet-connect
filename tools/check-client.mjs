@@ -13,6 +13,9 @@ const react = {
 };
 let client;
 runInNewContext(readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8'), {
+  Date: class extends Date {
+    static now() { return Date.parse('2026-12-17T10:00:00+08:00'); }
+  },
   window: { __ModuleLoader__: { load: ({ factory }) => {
     client = factory((name) => {
       assert.equal(name, 'react');
@@ -67,3 +70,30 @@ for (const label of claimedLabels) {
   assert.equal(actions.props.style.flexDirection, 'column');
 }
 console.log('Claimed badges keep their width in multi-account action columns.');
+
+const activeList = [
+  { model: 'SCNet-Max', balance: 30000000, expireTime: '2026-12-24 23:59:59' },
+  { model: 'GLM-5.3-Flash', balance: 10000000, purchaseCount: 10000000 },
+  { model: 'SCNet-Max', balance: 20000000, expireTime: '2026-12-17 23:59:59' },
+  { model: 'SCNet-Max', balance: 363000, expireTime: '2026-12-17T23:59:59' },
+  { model: 'SCNet-Max', balance: 60000000, expireTime: '2026-12-18T10:00:01+08:00' },
+  { model: 'SCNet-Max', balance: 0, expireTime: '2026-12-17T12:00:00+08:00' },
+];
+for (const multi of [false, true]) {
+  const groupedTree = benefitsComponent.type({ data: { benefits: {
+    available: true,
+    credits: { activeList },
+    accounts: (multi ? ['a', 'b'] : ['a']).map((accountId) => ({ accountId, credits: { activeList } })),
+  } } });
+  const rows = elements(groupedTree).filter((node) => node.type === 'div' && node.props?.key === 'SCNet-Max');
+  assert.equal(rows.length, multi ? 2 : 1);
+  for (const row of rows) {
+    const text = row.children.join('');
+    assert.equal(text.split('SCNet-Max').length - 1, 1);
+    assert.equal(text, 'SCNet-Max：余1.1 亿；即将到期2036.3 万（至 12月17日）');
+  }
+  const otherRows = elements(groupedTree).filter((node) => node.props?.key === 'GLM-5.3-Flash');
+  assert.equal(otherRows.length, multi ? 2 : 1);
+  assert.equal(otherRows[0].children.join(''), 'GLM-5.3-Flash：余1000 万');
+}
+console.log('Credit details are grouped into separate model rows for single and multiple accounts.');

@@ -45,7 +45,9 @@ check('路由注册不依赖 registration 变量', () => assert.doesNotMatch(sta
 
 console.log('\n3. 状态按真实注册结果输出');
 check('不再硬编码 buildStatus(true)', () => assert.doesNotMatch(source, /buildStatus\(true\)/));
-check('/status 使用默认注册状态', () => assert.match(source, /\/status',[\s\S]{0,300}buildStatus\(\)/));
+check('/status 校验账号后返回默认注册状态', () =>
+  assert.match(source, /\/status',[\s\S]{0,700}login\.validate\(undefined\)[\s\S]{0,300}buildStatus\(\)/),
+);
 check('状态包含 error 字段', () => assert.match(source, /error: registrationError \?\? undefined/));
 check('状态包含 conflict 字段', () => assert.match(source, /conflict: registrationConflict \?\? undefined/));
 

@@ -60,6 +60,7 @@ globalThis.fetch = async (input, init = {}) => {
     return new Response('', { status: 200, headers });
   }
   if (url.includes('/acx/user/users/current-user-info')) {
+    if (mode === 'expired-session') return json({ code: '0', data: {} }, { status: 401 });
     return json({
       code: '0',
       data: {
@@ -70,6 +71,9 @@ globalThis.fetch = async (input, init = {}) => {
     });
   }
   if (url.includes('/acx/llm/api-key/createActivityApiKey')) {
+    if (mode === 'key-rotation') {
+      currentMockUser = { ...currentMockUser, apiKey: 'sk-refreshed-3333333333' };
+    }
     return json({ code: '0', data: { apiKey: currentMockUser.apiKey, baseUrl: 'https://api.scnet.cn/api/llm/v1' } });
   }
   if (url.includes('/acx/user/users/logout')) {
@@ -213,6 +217,32 @@ try {
     check('剩余 0 个账号', reloaded.listAccounts().length, 0);
     check('会话文件已删除', fs.existsSync(legacyFile), false);
     check('phase 回到 idle', reloaded.snapshot().phase, 'idle');
+  }
+
+  console.log('\n6. 检查登录时为过期模型 Key 换新，并区分平台会话过期');
+  {
+    const home = tempHome();
+    const file = path.join(home, 'scnet-session.json');
+    const expiredKeyAccount = {
+      id: '303',
+      cookies: { jsessionid: 'js-303', Token: 'tok-303' },
+      apiKey: 'sk-expired-3033333333',
+      account: { userId: '303', userName: 'accC' },
+      phase: 'authorized',
+      expiresAt: '2020-01-01T00:00:00.000Z',
+    };
+    fs.writeFileSync(file, JSON.stringify({ version: 2, preferredAccountId: '303', accounts: [expiredKeyAccount] }));
+    const login = createLoginManager({ env: { DSH_HOME: home } });
+    mode = 'key-rotation';
+    const refreshed = await login.validate();
+    check('有效平台会话校验成功', refreshed.ok, true);
+    check('过期 Key 已换新', login.currentKey('303'), 'sk-refreshed-3333333333');
+    check('新 Key 有效期已更新', Date.parse(login.listAccounts()[0].expiresAt) > Date.now(), true);
+
+    mode = 'expired-session';
+    const expired = await login.validate();
+    check('平台会话 401 明确识别过期', expired.results[0].reason, 'expired');
+    check('平台会话过期写入账号 phase', login.listAccounts()[0].phase, 'expired');
   }
 } finally {
   globalThis.fetch = realFetch;
