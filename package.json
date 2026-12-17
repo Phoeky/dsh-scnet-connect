@@ -49,6 +49,7 @@
   },
   "scripts": {
     "check": "node tools/check.mjs",
+    "check:client": "node tools/check-client.mjs",
     "check:fetch": "node tools/check-fetch.mjs && node tools/check-classify.mjs && node tools/check-interrupt.mjs",
     "check:http": "node tools/check-http.mjs && node tools/check-route-auth.mjs",
     "check:image-budget": "node tools/check-image-budget.mjs",
@@ -57,7 +58,7 @@
     "check:catalog": "node tools/check-catalog.mjs",
     "check:benefits": "node tools/check-benefits.mjs",
     "check:registration": "node tools/check-registration.mjs && node tools/check-registration-wiring.mjs",
-    "check:offline": "npm run check:fetch && npm run check:http && npm run check:image-budget && npm run check:login && npm run check:usage && npm run check:catalog && npm run check:benefits && npm run check:registration"
+    "check:offline": "npm run check:fetch && npm run check:http && npm run check:image-budget && npm run check:login && npm run check:usage && npm run check:catalog && npm run check:benefits && npm run check:registration && npm run check:client"
   },
   "repository": {
     "type": "git",
