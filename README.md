@@ -1,7 +1,7 @@
 # SCNet Connect
 
 [![npm](https://img.shields.io/npm/v/dsh-scnet-connect)](https://www.npmjs.com/package/dsh-scnet-connect)
-[![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![license](https://img.shields.io/badge/license-MITNC--1.0-red)](LICENSE)
 
 把 **SCNet 模型**接入 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)。
 可**免客户端登录**，使用免费模型（`SCNet-Max`，基座为 DeepSeek Flash 系列 —— 实测与 `DeepSeek-V4.1-Flash-1017` 行为一致，证据见 [基座认定](#基座认定scnet-max-与-deepseek-v41-flash-1017-的行为比对)）。
@@ -595,4 +595,4 @@ tools/check-usage.mjs   用量累加/持久化/中断计数/文件迁移（45 �
 
 ## License
 
-[MIT](LICENSE)
+[MITNC-1.0](LICENSE)
