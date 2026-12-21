@@ -97,3 +97,42 @@ for (const multi of [false, true]) {
   assert.equal(otherRows[0].children.join(''), 'GLM-5.3-Flash：余1000 万');
 }
 console.log('Credit details are grouped into separate model rows for single and multiple accounts.');
+
+const catalogComponent = nodes.find((node) => typeof node.type === 'function' && node.type.name === 'CatalogGroup');
+assert.ok(catalogComponent);
+const catalogTree = catalogComponent.type({
+  data: {
+    models: [
+      { id: 'SCNet-Max', priceLabel: 'free', reasoning: true, input: ['text', 'image'], contextWindow: 1048576, maxTokens: 131072 },
+    ],
+    catalog: { freeOnly: true, source: 'gateway' },
+  },
+});
+const catalogNodes = elements(catalogTree);
+assert.ok(
+  catalogNodes.some((node) => node.children?.includes('1M ctx · 128K out') && node.props?.title === '1048576 ctx / 131072 out'),
+  'Model window sizes render in compact human-readable form with exact tooltip',
+);
+assert.ok(
+  catalogNodes.some((node) => typeof node.type === 'function' && node.type.name === 'ToggleSwitch'),
+  'CatalogGroup uses ToggleSwitch for freeOnly toggle',
+);
+
+const usageComponent = nodes.find((node) => typeof node.type === 'function' && node.type.name === 'UsageGroup');
+assert.ok(usageComponent);
+const usageTree = usageComponent.type({
+  data: {
+    usage: {
+      enabled: true,
+      requests: 12,
+      promptTokens: 2_500_000,
+      outputTokens: 150_000,
+      cacheHitRate: 0.725,
+    },
+  },
+});
+const usageNodes = elements(usageTree);
+assert.ok(usageNodes.some((node) => node.children?.includes('2.50M')), 'UsageGroup renders prompt metric tile');
+assert.ok(usageNodes.some((node) => node.children?.includes('0.150M')), 'UsageGroup renders output metric tile');
+assert.ok(usageNodes.some((node) => node.children?.includes('72.5%')), 'UsageGroup renders cache hit rate metric tile');
+console.log('Catalog compact window formatting and Usage KPI metric tiles checks passed.');
