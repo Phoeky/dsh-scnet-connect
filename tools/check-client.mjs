@@ -136,3 +136,37 @@ assert.ok(usageNodes.some((node) => node.children?.includes('2.50M')), 'UsageGro
 assert.ok(usageNodes.some((node) => node.children?.includes('0.150M')), 'UsageGroup renders output metric tile');
 assert.ok(usageNodes.some((node) => node.children?.includes('72.5%')), 'UsageGroup renders cache hit rate metric tile');
 console.log('Catalog compact window formatting and Usage KPI metric tiles checks passed.');
+
+const loginComponent = nodes.find((node) => typeof node.type === 'function' && node.type.name === 'LoginGroup');
+const statusBadgesComponent = nodes.find((node) => typeof node.type === 'function' && node.type.name === 'StatusBadges');
+assert.ok(loginComponent && statusBadgesComponent);
+const firstRunData = {
+  registered: true,
+  credentialSource: 'auto',
+  credential: {
+    source: 'unavailable',
+    error: '找不到 SCNet 模型服务凭据目录（C:\\Users\\test\\.sclaw\\agent\\scnet-credentials）：ENOENT',
+  },
+  login: { phase: 'idle', accounts: [] },
+};
+const firstRunLoginNodes = elements(loginComponent.type({ data: firstRunData }));
+assert.equal(
+  firstRunLoginNodes.some((node) => node.props?.key === 'credential-error'),
+  false,
+  'First-run unauthenticated state hides missing client credential directory error',
+);
+const firstRunBadgesNodes = elements(statusBadgesComponent.type({ data: firstRunData }));
+assert.ok(firstRunBadgesNodes.some((node) => node.children?.includes('待登录')), 'First-run badge shows 待登录 instead of error');
+assert.equal(
+  firstRunBadgesNodes.some((node) => node.children?.includes('凭据不可用')),
+  false,
+  'First-run badge does not show 凭据不可用 warning',
+);
+
+const clientOnlyLoginNodes = elements(loginComponent.type({ data: { ...firstRunData, credentialSource: 'client' } }));
+assert.equal(
+  clientOnlyLoginNodes.some((node) => node.props?.key === 'credential-error'),
+  true,
+  'Explicit client-only mode still displays credential directory error',
+);
+console.log('First-run unauthenticated UI suppression checks passed.');
