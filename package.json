@@ -1,7 +1,7 @@
 {
   "name": "dsh-scnet-connect",
-  "version": "2.2.5",
-  "description": "把 SCNet 模型接入 DeepSeek Harness，可免客户端登录，使用免费模型（SCNet-Max，基座基本可确定为 DeepSeek Flash）",
+  "version": "2.2.6",
+  "description": "把 SCNet 模型接入 DeepSeek Harness，可免客户端登录并使用免费模型 SCNet-Max（最新指纹检测最接近 DeepSeek-V4.1-Flash-1214）",
   "type": "module",
   "main": "./lib/index.js",
   "exports": {
