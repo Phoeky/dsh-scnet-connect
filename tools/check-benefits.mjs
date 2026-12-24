@@ -12,6 +12,7 @@ import {
   claimActivityOnce,
   createBenefitsManager,
   earliestModelExpiry,
+  fetchFreeCreditStatistics,
   formatZeroCreditMessage,
   isDailyTokenActivity,
   isQuotaFailure,
@@ -686,6 +687,61 @@ try {
     assert.equal(back.selectedAccountId, 'A');
 
     multi.dispose();
+  });
+
+  await check('fetchFreeCreditStatistics 兼容新分页 records 格式', async () => {
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes('/acx/user/customer/group/curuser-group-list')) {
+        return jsonResponse({ code: '0', data: [{ isGroupLeader: 'Leader', accountId: '999' }] });
+      }
+      if (u.endsWith('/acx/charge/account/llmapi/resource/list/statistics')) {
+        return jsonResponse({
+          code: '0',
+          data: {
+            total: 2,
+            pages: 1,
+            totalBalance: '57587995',
+            totalPurchaseCount: '60000000',
+            totalUsed: '2412005',
+            records: [
+              {
+                id: 'pkg-1',
+                resourceId: 'SCNet-Max',
+                purchaseCount: '30000000',
+                balance: '27587995',
+                status: 'enable',
+                expireTime: '2026-12-24T23:59:59',
+              },
+              {
+                id: 'pkg-2',
+                resourceId: 'SCNet-Max',
+                purchaseCount: '30000000',
+                balance: '30000000',
+                status: 'enable',
+                expireTime: '2026-12-31T23:59:59',
+              },
+              {
+                id: 'pkg-old',
+                resourceId: 'SCNet-Max',
+                purchaseCount: '30000000',
+                balance: '30000000',
+                status: 'disable',
+                expireTime: '2026-12-20T23:59:59',
+              },
+            ],
+          },
+        });
+      }
+      throw new Error(`unexpected url: ${u}`);
+    };
+
+    const res = await fetchFreeCreditStatistics({ cookies: { jsessionid: 'sid', Token: 'tok' } });
+    assert.equal(res.ok, true);
+    assert.equal(res.credits.scnetMaxBalance, 57_587_995);
+    assert.equal(res.credits.earliestScnetMaxExpireTime, '2026-12-24T23:59:59');
+    assert.equal(res.credits.activeList.length, 2);
+    assert.equal(res.credits.totalRecords, 3);
   });
 
   manager.dispose();
