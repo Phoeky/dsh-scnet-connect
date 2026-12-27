@@ -8,7 +8,7 @@
 
 - **零客户端 & 多账号池（2.1.0 起）**：不装 SCNet 桌面客户端，用手机短信登录一个或多个账号；支持在设置页随时切换「首选账号」、添加/移除单个账号；当首选账号的 `SCNet-Max` 免费余量用尽时，自动切换至其余账号中**最快到期**的可用免费额度账号（不修改首选设置，首选账号次日领新额度后自动切回）
 - **账号路由策略（2.2.0 起）**：多账号下可在设置页选择「首选优先」（默认）或「最快到期优先」——前者首选用尽后自动切最快到期账号，后者忽略首选、始终优先使用最快到期的免费 Token
-- **零配置**：装了客户端的话，自动读凭据、自动发现免费模型
+- **无需客户端凭据（2.3.0 起）**：不再读取 SCNet 桌面客户端的登录态与凭据文件（客户端 4.5.0 已改为加密存储），统一在设置页用手机号登录；也可用 `apiKey` 配置项手动指定 Key
 - **每日免费领 3000 万 Tokens（2.0.0 起）**：设置页直接查看各账号 `SCNet-Max` 专属免费余量与最快到期时间、一键领取（多账号支持「一键领取全部」），支持勾选「每日自动领取」（启动及每日北京时间 0 点后自动为所有已登录账号领取）；当全部账号 `SCNet-Max` 免费余量均 `<= 0` 时调用会自动拦截并给出中文领取提示，避免返回源端报错或误扣余额
 - **设置页管理**：账号、登录、活动福利、模型开关都在 DSH 设置里
 - **1M 上下文**：`SCNet-Max` 按平台真实能力声明 `contextWindow: 1048576` / `maxTokens: 131072`（实测 104.5 万 token 输入通过、1.06M 被拒；同样的直连调用方式见 [`tools/repro/scnet-chat.mjs`](tools/repro/scnet-chat.mjs)）
@@ -59,7 +59,7 @@ dsh plugin --profile desktop add link:.
 ---
 
 ## 快速开始
-### 方式一：免客户端登录（推荐）
+### 免客户端登录（手机号短信，推荐）
 
 打开 **设置 → SCNet Connect**：
 
@@ -89,11 +89,6 @@ dsh plugin --profile desktop add link:.
 > 方便反馈问题时定位。
 >
 > 登录页面的报错一律显示中文；平台原始英文文案只进诊断文件，不会出现在界面上。
-
-### 方式二：用本机 SCNet 客户端
-
-先装好 SCNet 客户端并登录，正常发起一次对话（让客户端把凭据落到本地）。
-插件会自动读取凭据，客户端之后可以关掉。
 
 ---
 
@@ -177,7 +172,6 @@ ctx.get('profileContext')?.name   // 启动时传入的 --profile 名
   name: dsh-scnet-connect
   config:
     freeOnly: true           # 只注册免费模型（默认开）
-    credentialSource: auto   # auto | client | login
     modelIds: ''             # 逗号分隔；留空 = 自动发现
     contextWindow: 0         # 0 = 跟随目录/默认
     maxTokens: 0             # 0 = 跟随目录/默认
@@ -189,10 +183,8 @@ ctx.get('profileContext')?.name   // 启动时传入的 --profile 名
 
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
-| `credentialSource` | `auto` | `auto` 先客户端再登录；`client` 只用客户端；`login` 只用设置页登录 |
 | `freeOnly` | `true` | 只注册 `priceLabel=free` 的模型 |
-| `credentialDir` | 空 | 默认 `~/.sclaw/agent/scnet-credentials` |
-| `apiKey` | 空 | 直接指定 Key（会明文存在配置文件里） |
+| `apiKey` | 空 | 直接指定 Key（会明文存在配置文件里；留空则用设置页手机号登录会话） |
 | `baseUrl` | `https://api.scnet.cn/api/llm/v1` | 网关地址 |
 | `modelIds` | 空 | 指定模型 id，逗号分隔 |
 | `modelName` | 空 | 自定义显示名（仅单模型时生效） |
@@ -205,19 +197,21 @@ ctx.get('profileContext')?.name   // 启动时传入的 --profile 名
 
 </details>
 
+> 2.3.0 起已移除客户端凭据功能：旧配置里的 `credentialSource` / `credentialDir` 字段不再使用，可直接删掉。
+
 ### 运行时开关与清单位置
 
 | 状态 | 文件 | 说明 |
 | --- | --- | --- |
 | 「只显示免费模型」 | `$DSH_HOME/scnet-connect-preferences.json` | 设置页切换后会记住；**优先级高于配置文件里的 `freeOnly`**。想回到配置文件的值，删掉这个文件 |
-| 「退出登录 / 恢复使用」 | `$DSH_HOME/scnet-connect-suspended.json` | 退出后连客户端凭据一并停用，重启 DSH 仍生效 |
+| 「退出登录 / 恢复使用」 | `$DSH_HOME/scnet-connect-suspended.json` | 退出后停止供 Key（含配置里的 `apiKey`），重启 DSH 仍生效 |
 | 免客户端登录会话 | `$DSH_HOME/scnet-session.json` | 含 Cookie 与 `sk-` key（创建时按 `0600`），退出即删 |
 | Token 用量 | `$DSH_HOME/scnet-connect-usage[.<profile>].json` | 输入/输出/缓存命中累计与最近一次请求；不含 prompt/Key。1.3.0 写的无后缀文件会在升级后首次启动时自动迁移 |
 | 诊断快照 | `$DSH_HOME/scnet-connect-status[.<profile>].json` | 只读排障用，`registered` / 模型 / 掩码 key；文件名带 profile，多个 profile 不会互相覆盖 |
 
 ### 关于模型元数据
 
-模型描述符的字段来源是**配置 > 客户端目录 > 内置默认**，但有两处按目录的真实语义读：
+模型描述符的字段来源是**配置 > 客户端模型目录（仅模型元数据） > 内置默认**。客户端模型目录只是可选的元数据增强，插件不会读取客户端的任何凭据或登录 Cookie。有两处按目录的真实语义读：
 
 - **输入能力**：目录里没写 `input` 就按纯文本处理（不会凭空给陌生模型加图片能力）；
 - **思考等级**：目录里 `thinkingMode: "levels"` 或 `reasoning: true` 才算支持思考。当前 `SCNet-Max` 的目录条目是 `reasoning: false` + `thinkingMode: "levels"` —— 客户端 UI 也是按分等级展示的，所以插件判为支持；
@@ -380,7 +374,7 @@ estimate.js:32             clampMaxTokensToContext → estimateContextTokens →
 - **对话页待领提示**：有可领的每日免费额度时，对话输入框左侧徽标高亮显示「SCNet · 待领福利」，点击直达设置页；
 - **零余量调用拦截提示**：调用 `SCNet-Max` 时若检测到 `SCNet-Max` 专属免费余量 `<= 0`（或上游返回配额/余额不足），直接以专属非重试错误码 `SCNET_FREE_CREDIT_EMPTY` 拦截，在聊天区直接显示清晰的中文领取指引（不再被 DSH 默认覆盖为「当前请求的额度已用尽」，也不触发无意义重试或误扣账户余额）。
 
-> 注意：查询和领取免费额度依赖 SCNet 平台登录会话（Cookie）。如果本机仅配置了明文 `apiKey` 或仅读取客户端凭据，请在设置页完成一次「免客户端登录（短信验证码）」后即可在插件内直接领取。
+> 注意：查询和领取免费额度依赖 SCNet 平台登录会话（Cookie）。如果本机仅配置了明文 `apiKey`，请在设置页完成一次「免客户端登录（短信验证码）」后即可在插件内直接领取。
 
 ### 关于多账号登录与最快到期自动切号（2.1.0 起）
 
@@ -417,7 +411,7 @@ estimate.js:32             clampMaxTokensToContext → estimateContextTokens →
 | 升级 DSH 后设置页显示 `HTTP 404` / `HTTP 405`，但 provider 已注册 | 旧插件依赖已移除的 `connection.requestRejection`，导致设置页接口没有挂载。2.2.2 起改用 WebServer 的 `auth: 'required'` 与 owner Peer 校验；升级并重新加载插件即可，无需删除账号会话 |
 | 在支持图片的模型中发送图片时报 `Image request maxImageBytes must be a positive integer` | 2.2.3 起为 PiAi profile 补齐默认的每图预算分摊数；升级后重试即可。失败发生在本地图片预处理阶段，不表示 SCNet 登录态或图片服务端请求失败 |
 | 没有可用模型 | 点「刷新模型」；免客户端模式下登录成功后会自动刷新 |
-| 报 `No API key for provider: scnet` | 没有可用凭据：去设置页登录，或装客户端并登录一次 |
+| 报 `No API key for provider: scnet` | 没有可用凭据：去设置页用手机号登录 SCNet（或在配置里指定 `apiKey`） |
 | 提示「平台会话已过期」 | 在设置页重新登录一次 |
 | 短信收不到 | 确认手机号正确、图形验证码没填错；平台有 60 秒与每小时次数限制 |
 | 上游 429 | 插件不屏蔽限流，降低并发或稍等重试 |
@@ -443,7 +437,7 @@ estimate.js:32             clampMaxTokensToContext → estimateContextTokens →
 - 2.1.1 将凭据摘要、短信登录和多账号管理合并为设置页顶部的「账号与凭据」卡片。
 - 若用 `apiKey` 配置项，它以明文存在 profile 的 `cordis.patch.yml` 里，请自行控制权限。
 
-> `sk-` Key 是账号级凭据、与 SCNet 客户端共用，平台没有吊销接口。
+> `sk-` Key 是账号级凭据，平台没有吊销接口。
 > 所以「退出登录」的语义是**停止使用**，不是让 Key 在平台失效；要作废请到 SCNet 平台重置账号凭据。
 
 ---
@@ -475,7 +469,7 @@ Remove-Item "$env:USERPROFILE\.dsh\scnet-session.json" -ErrorAction SilentlyCont
 - Token 用量的缓存命中/写入字段取决于上游；SCNet 当前不返回时显示 0。
 - 「免费」是平台侧的**限时**政策，不是永久免费；本插件不提供额度，也不绕过计费。
 - 插件内**不提供微信扫码**（平台二维码接口对非微信客户端恒返回 402）。
-- 用的是未公开的客户端内部接口，SCNet 客户端升级后可能变化。
+- 用的是未公开的平台内部接口，平台升级后接口行为可能变化。
 - 从插件 `2.2.1` 起要求 DSH `0.3.0` 或以上正式版，也支持从 `0.3.0-rc.1` 起的 0.3.0 候选版。DSH `0.2.x` 用户请保留插件 `2.2.0`。
 - 上下文窗口按平台实测值声明 1M，但单次请求的 `prompt + max_tokens` 仍受 1,048,576 总量约束；DSH 的自动压缩阈值通常留有余量，若手动调大压缩阈值，接近上限的长对话可能被上游以 `10013` 拒绝。
 
@@ -485,7 +479,7 @@ Remove-Item "$env:USERPROFILE\.dsh\scnet-session.json" -ErrorAction SilentlyCont
 
 ```bash
 git clone https://github.com/Phoeky/dsh-scnet-connect.git && cd dsh-scnet-connect
-node tools/check.mjs            # 自检：凭据、模型目录、账号
+node tools/check.mjs            # 自检：登录会话、模型目录、模型描述符
 node tools/check.mjs --live     # 额外请求一次 /models
 npm run check:fetch             # 错误归一化 + 归类 + 流中断改写（离线，无需凭据）
 npm run check:catalog           # 模型目录刷新竞态与网关过滤（离线，无需凭据）
@@ -502,7 +496,7 @@ lib/scnet-login.js      免客户端多账号登录与会话池状态机
 lib/scnet-platform.js   平台接口封装
 lib/scnet-web-login.js  短信登录与验证码
 lib/scnet-catalog.js    模型目录发现与过滤
-lib/scnet-credential.js 客户端凭据读取
+lib/scnet-client-catalog.js 客户端模型目录元数据读取（不含凭据）
 lib/scnet-http.js       设置页 JSON 响应/请求体读取（413 边界）
 lib/scnet-models.js     模型描述符
 lib/scnet-usage.js      token 用量记录与 pi-ai 事件包装

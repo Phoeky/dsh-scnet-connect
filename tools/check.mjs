@@ -3,7 +3,7 @@
  * dsh-scnet-connect 自检脚本（不依赖 DSH 运行时，可单独跑）
  *
  * 用法：
- *   node tools/check.mjs            # 静态检查：凭据来源、模型目录、账号、登录态
+ *   node tools/check.mjs            # 静态检查：登录会话、模型目录、模型描述符
  *   node tools/check.mjs --live     # 额外向上游发一次 GET /models（不消耗 token）
  *
  * 输出不会包含 API Key / Cookie 明文。
@@ -11,13 +11,8 @@
 
 import fs from 'node:fs';
 
-import { DEFAULT_BASE_URL, buildModel, modelLabel } from '../lib/scnet-models.js';
-import {
-  maskKey,
-  readClientAccount,
-  readClientCatalog,
-  resolveApiKey,
-} from '../lib/scnet-credential.js';
+import { DEFAULT_BASE_URL, buildModel, maskKey, modelLabel } from '../lib/scnet-models.js';
+import { readClientCatalog } from '../lib/scnet-client-catalog.js';
 import { BUILTIN_MODEL, fetchGatewayModels, pickFreeModels } from '../lib/scnet-catalog.js';
 import { sessionFilePath } from '../lib/scnet-platform.js';
 
@@ -38,34 +33,34 @@ let failures = 0;
 console.log('dsh-scnet-connect 自检');
 console.log('');
 
-// ---- [1/5] 凭据来源 --------------------------------------------------------
-console.log('[1/5] 凭据来源');
-let apiKey;
-let source;
-try {
-  const resolved = resolveApiKey({});
-  apiKey = resolved.key;
-  source = resolved.source;
-  ok(`生效来源=${resolved.source} key=${maskKey(resolved.key)}`);
-  if (resolved.file) ok(`文件=${resolved.file}`);
-} catch (error) {
-  // 没有客户端凭据不等于自检失败：免客户端登录模式下这是正常状态。
-  warn(`客户端凭据不可用：${error instanceof Error ? error.message : String(error)}`);
-}
-
-// 免客户端登录的会话文件（只读状态，不验证、不联网）。
+// ---- [1/4] 登录会话 --------------------------------------------------------
+console.log('[1/4] 登录会话');
 const sessionPath = sessionFilePath({ DSH_HOME: process.env.DSH_HOME });
+let apiKey;
+let source = '无';
 if (fs.existsSync(sessionPath)) {
   try {
     const session = JSON.parse(fs.readFileSync(sessionPath, 'utf8'));
-    const keyed = typeof session.apiKey === 'string' && session.apiKey.length > 0;
-    const leftDays = session.expiresAt
-      ? Math.round((Date.parse(session.expiresAt) - Date.now()) / 86_400_000)
-      : undefined;
-    ok(
-      `免客户端会话=${sessionPath}（来源 ${session.source ?? '?'}${session.account?.userName ? `，账号 ${session.account.userName}` : ''}）`,
-    );
-    ok(`会话里的 key=${keyed ? maskKey(session.apiKey) : '未缓存（下次请求会自动换）'}`);
+    const list = Array.isArray(session.accounts) && session.accounts.length > 0 ? session.accounts : [session];
+    const preferredId = session.preferredAccountId;
+    const pref =
+      list.find((a) => a && (a.id === preferredId || a.account?.userId === preferredId)) || list[0];
+    apiKey =
+      typeof pref?.apiKey === 'string' && pref.apiKey
+        ? pref.apiKey
+        : typeof session.apiKey === 'string' && session.apiKey
+          ? session.apiKey
+          : undefined;
+    if (apiKey) source = 'login';
+    ok(`免客户端会话=${sessionPath}（共 ${list.length} 个账号，来源 ${session.source ?? '?'}）`);
+    for (const acc of list) {
+      if (!acc || typeof acc !== 'object') continue;
+      const name = acc.account?.userName || acc.account?.mobile || acc.id || '?';
+      const keyLabel = acc.apiKey ? maskKey(acc.apiKey) : '未缓存（下次请求会自动换）';
+      ok(`账号 ${name} key=${keyLabel}${acc.phase ? ` phase=${acc.phase}` : ''}`);
+    }
+    const expiresAt = pref?.expiresAt || session.expiresAt;
+    const leftDays = expiresAt ? Math.round((Date.parse(expiresAt) - Date.now()) / 86_400_000) : undefined;
     if (leftDays !== undefined) {
       ok(leftDays >= 0 ? `缓存 key 约剩 ${leftDays} 天（过期会自动重换）` : '缓存 key 已过期（下次请求会自动重换）');
     }
@@ -73,20 +68,20 @@ if (fs.existsSync(sessionPath)) {
     warn(`免客户端会话文件无法解析：${error instanceof Error ? error.message : String(error)}`);
   }
 } else {
-  warn(`没有免客户端会话（${sessionPath}）；用客户端凭据时这是正常的`);
+  warn(`没有免客户端登录会话（${sessionPath}）；请在设置页「SCNet Connect」用手机号登录`);
 }
 if (!apiKey) {
-  warn('当前没有任何本地 key：需要客户端凭据，或在设置页用「免客户端登录」登录一次');
+  warn('当前本地没有缓存的 sk- key：请先在设置页登录（或在插件配置里指定 apiKey）');
 }
 
-// ---- [2/5] 客户端模型目录 --------------------------------------------------
+// ---- [2/4] 客户端模型目录（仅元数据，不含凭据） ----------------------------
 console.log('');
-console.log('[2/5] 客户端模型目录');
+console.log('[2/4] 模型目录元数据');
 const catalog = readClientCatalog({});
 const free = pickFreeModels(catalog);
 if (catalog) {
   ok(`目录=${catalog.path}`);
-  ok(`共 ${catalog.models.length} 个模型，其中免费 ${free.length} 个`);
+  ok(`共 ${catalog.models.length} 个模型，其中标记 priceLabel=free 的有 ${free.length} 个`);
   if (catalog.modifiedAt) ok(`目录更新于 ${new Date(catalog.modifiedAt).toLocaleString()}`);
   if (free.length > 0) ok(`免费模型：${free.map((m) => m.id).join('、')}`);
   else warn('目录里没有 priceLabel=free 的模型（插件会退回内置 SCNet-Max）');
@@ -94,9 +89,9 @@ if (catalog) {
   warn('未找到客户端模型目录（~/.sclaw/agent/models.json）；插件会退回内置 SCNet-Max');
 }
 
-// ---- [3/5] 模型描述符 ------------------------------------------------------
+// ---- [3/4] 模型描述符 ------------------------------------------------------
 console.log('');
-console.log('[3/5] 模型描述符');
+console.log('[3/4] 模型描述符');
 const models = free.length > 0 ? free : [{ ...BUILTIN_MODEL }];
 for (const meta of models) {
   const model = buildModel({
@@ -110,30 +105,14 @@ for (const meta of models) {
   );
 }
 
-// ---- [4/5] 账号 ------------------------------------------------------------
+// ---- [4/4] 上游连通性 ------------------------------------------------------
 console.log('');
-console.log('[4/5] SCNet 账号');
-const account = readClientAccount();
-if (account?.userName || account?.userId) {
-  ok(
-    `客户端账号=${account.userName ?? '-'}${account.userId ? `（ID ${account.userId}）` : ''}${account.mobile ? ` 手机=${account.mobile}` : ''}`,
-  );
-  if (account.tokenExpiresAt) {
-    const leftDays = Math.round((Date.parse(account.tokenExpiresAt) - Date.now()) / 86_400_000);
-    ok(`平台登录态约剩 ${leftDays} 天`);
-  }
-} else {
-  warn('未找到客户端账号信息（%APPDATA%\\scnet-client\\config.json）');
-}
-
-// ---- [5/5] 上游连通性 ------------------------------------------------------
-console.log('');
-console.log('[5/5] 上游连通性');
+console.log('[4/4] 上游连通性');
 if (!live) {
   warn('跳过真实请求（加 --live 才会发）');
 } else if (!apiKey) {
   failures += 1;
-  fail('没有可用凭据，无法测试上游');
+  fail('没有缓存的可用凭据，无法测试上游（请先在设置页登录）');
 } else {
   const result = await fetchGatewayModels({ baseUrl: DEFAULT_BASE_URL, apiKey });
   if (result.ok) {
@@ -152,5 +131,5 @@ if (failures > 0) {
   console.log(`自检失败：${failures} 项`);
   process.exitCode = 1;
 } else {
-  console.log(`自检通过（凭据来源：${source ?? '无'}）。`);
+  console.log(`自检通过（凭据来源：${source}）。`);
 }

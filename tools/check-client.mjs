@@ -142,10 +142,9 @@ const statusBadgesComponent = nodes.find((node) => typeof node.type === 'functio
 assert.ok(loginComponent && statusBadgesComponent);
 const firstRunData = {
   registered: true,
-  credentialSource: 'auto',
   credential: {
     source: 'unavailable',
-    error: '找不到 SCNet 模型服务凭据目录（C:\\Users\\test\\.sclaw\\agent\\scnet-credentials）：ENOENT',
+    error: '还没有完成登录：请在设置页用手机号登录 SCNet。',
   },
   login: { phase: 'idle', accounts: [] },
 };
@@ -153,7 +152,7 @@ const firstRunLoginNodes = elements(loginComponent.type({ data: firstRunData }))
 assert.equal(
   firstRunLoginNodes.some((node) => node.props?.key === 'credential-error'),
   false,
-  'First-run unauthenticated state hides missing client credential directory error',
+  'First-run unauthenticated state hides missing credential error',
 );
 const firstRunBadgesNodes = elements(statusBadgesComponent.type({ data: firstRunData }));
 assert.ok(firstRunBadgesNodes.some((node) => node.children?.includes('待登录')), 'First-run badge shows 待登录 instead of error');
@@ -163,10 +162,8 @@ assert.equal(
   'First-run badge does not show 凭据不可用 warning',
 );
 
-const clientOnlyLoginNodes = elements(loginComponent.type({ data: { ...firstRunData, credentialSource: 'client' } }));
-assert.equal(
-  clientOnlyLoginNodes.some((node) => node.props?.key === 'credential-error'),
-  true,
-  'Explicit client-only mode still displays credential directory error',
+const configBadgeNodes = elements(
+  statusBadgesComponent.type({ data: { ...firstRunData, credential: { source: 'config', maskedKey: 'sk-…' } } }),
 );
+assert.ok(configBadgeNodes.some((node) => node.children?.includes('配置 apiKey')));
 console.log('First-run unauthenticated UI suppression checks passed.');
