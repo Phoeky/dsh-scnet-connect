@@ -45,9 +45,11 @@ check('路由注册不依赖 registration 变量', () => assert.doesNotMatch(sta
 
 console.log('\n3. 状态按真实注册结果输出');
 check('不再硬编码 buildStatus(true)', () => assert.doesNotMatch(source, /buildStatus\(true\)/));
-check('/status 校验账号后返回默认注册状态', () =>
-  assert.match(source, /\/status',[\s\S]{0,700}login\.validate\(undefined\)[\s\S]{0,300}buildStatus\(\)/),
-);
+check('/status 立即返回本地快照，后台合并校验账号', () => {
+  assert.match(source, /\/status',[\s\S]{0,600}buildStatus\(\)[\s\S]{0,120}validateAccountsInBackground\(\)/);
+  const statusRoute = source.match(/'\/status',[\s\S]*?\{ methods: \['GET', 'HEAD'\] \}/)?.[0] ?? '';
+  assert.doesNotMatch(statusRoute, /await login\.validate/);
+});
 check('状态包含 error 字段', () => assert.match(source, /error: registrationError \?\? undefined/));
 check('状态包含 conflict 字段', () => assert.match(source, /conflict: registrationConflict \?\? undefined/));
 
@@ -55,6 +57,14 @@ console.log('\n4. 刷新或切换模型后主动通知 DSH 刷新注册');
 check('rebuild 调用 registration.replace([PROVIDER_ID])', () =>
   assert.match(source, /const rebuild = \(\) => \{[\s\S]{0,400}registration\.replace\(\[PROVIDER_ID\]\)/),
 );
+
+console.log('\n5. 路由选中的账号优先于静态配置 apiKey');
+check('resolveCredential 仅在无路由 accountId 时使用 options.apiKey', () => {
+  const start = source.indexOf('async function resolveCredential(');
+  const block = source.slice(start, start + 900);
+  assert.ok(start > 0, '找不到 resolveCredential');
+  assert.match(block, /const targetAccountId = accountIdOverride \|\| activeAccountContext\.getStore\(\)\?\.accountId;[\s\S]{0,80}if \(!targetAccountId\) \{\s*const overrideKey = [^;]*options\.apiKey/);
+});
 
 console.log(failures === 0 ? '\n结论：全部通过' : `\n结论：${failures} 项失败`);
 process.exitCode = failures === 0 ? 0 : 1;

@@ -103,6 +103,13 @@ try {
     assert.equal(isQuotaFailure({ code: 'QUOTA_EXCEEDED', message: 'quota' }), true);
     assert.equal(isQuotaFailure({ status: 402, message: 'Payment Required' }), true);
     assert.equal(isQuotaFailure({ message: 'Insufficient balance' }), true);
+    assert.equal(isQuotaFailure({ code: 'INSUFFICIENT_BALANCE', message: 'balance' }), true);
+    assert.equal(isQuotaFailure({ code: 'BILLING_HARD_LIMIT_REACHED', message: 'limit' }), true);
+    assert.equal(isQuotaFailure({ status: 403, message: '免费额度已用完' }), true);
+    assert.equal(isQuotaFailure({ status: 429, message: '免费额度不足，请明日领取' }), true);
+    assert.equal(isQuotaFailure({ status: 400, failure: { message: 'SCNet-Max 免费额度耗尽' } }), true);
+    assert.equal(isQuotaFailure({ status: 429, message: 'Too many requests, rate limit' }), false);
+    assert.equal(isQuotaFailure({ status: 403, message: 'permission denied' }), false);
     assert.equal(isQuotaFailure({ message: 'Internal Server Error' }), false);
   });
   await check('modelFreeBalance 只统计目标模型余量，不把其他模型量包算进 SCNet-Max', () => {

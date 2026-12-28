@@ -6,13 +6,18 @@ import { runInNewContext } from 'node:vm';
 // Render the settings component without mounting effects or making network requests.
 const react = {
   createElement: (type, props, ...children) => ({ type, props, children }),
-  useState: (initial) => [initial?.loading === true ? { ...initial, loading: false } : initial, () => {}],
+  useState: (initial) => {
+    const value = typeof initial === 'function' ? initial() : initial;
+    return [value?.loading === true ? { ...value, loading: false } : value, () => {}];
+  },
   useCallback: (callback) => callback,
   useEffect: () => {},
   useRef: (value) => ({ current: value }),
 };
 let client;
-runInNewContext(readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8'), {
+const clientSource = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  .replace('exports.apply = apply;', 'exports.__test = { composerBadgeView, publishStatus }; exports.apply = apply;');
+runInNewContext(clientSource, {
   Date: class extends Date {
     static now() { return Date.parse('2026-12-17T10:00:00+08:00'); }
   },
@@ -167,3 +172,51 @@ const configBadgeNodes = elements(
 );
 assert.ok(configBadgeNodes.some((node) => node.children?.includes('配置 apiKey')));
 console.log('First-run unauthenticated UI suppression checks passed.');
+
+const routedStatus = {
+  ...firstRunData,
+  account: { id: 'pref-1', userName: 'acapuk29if' },
+  credential: { source: 'login', maskedKey: 'sk-…' },
+  benefits: {
+    available: true,
+    totalClaimableCount: 0,
+    accountRoutingMode: 'preferred-first',
+    routing: {
+      selectedAccountId: 'pref-1',
+      selectedLabel: 'acpm79vqc1',
+      failover: false,
+    },
+  },
+};
+const preferredBadge = client.__test.composerBadgeView(routedStatus, false);
+assert.equal(preferredBadge.label, 'SCNet · acpm79vqc1');
+assert.ok(preferredBadge.title.includes('当前使用首选账号「acpm79vqc1」'));
+const failoverBadge = client.__test.composerBadgeView({
+  ...routedStatus,
+  benefits: {
+    ...routedStatus.benefits,
+    routing: { ...routedStatus.benefits.routing, selectedAccountId: 'acc-2', selectedLabel: 'acc-two', failover: true },
+  },
+}, false);
+assert.equal(failoverBadge.label, 'SCNet · acc-two');
+assert.ok(failoverBadge.title.includes('已自动切换至「acc-two」'));
+
+client.__test.publishStatus(routedStatus);
+const badgeGate = (() => {
+  let gate;
+  client.apply({
+    effect: (setup) => setup(),
+    slots: {
+      inject: (_slot, setup) => setup(),
+      register: (options, component) => {
+        if (options.name === 'conversation.input.right') gate = component;
+      },
+    },
+  });
+  return gate;
+})();
+assert.ok(badgeGate);
+const badgeElement = badgeGate({ useProjection: () => ({ next: { provider: 'scnet' } }) });
+const badgeButton = badgeElement.type(badgeElement.props);
+assert.ok(elements(badgeButton).some((node) => node.children?.includes('SCNet · acpm79vqc1')));
+console.log('Composer badge follows routed account and shared status updates.');
