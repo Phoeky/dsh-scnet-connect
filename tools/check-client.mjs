@@ -76,6 +76,62 @@ for (const label of claimedLabels) {
 }
 console.log('Claimed badges keep their width in multi-account action columns.');
 
+const realNameActivity = {
+  id: 'daily-realname',
+  title: '每日免费领 3000 万 Tokens',
+  hasResource: true,
+  claimed: false,
+  eligible: false,
+  needsRealName: true,
+  eligibilityReason: '请在「设置-账户」完成实名认证后领取。',
+  realNameHint: '每日签到免费额度需要先完成实名认证',
+};
+for (const multi of [false, true]) {
+  const realNameTree = benefitsComponent.type({
+    data: {
+      benefits: {
+        available: true,
+        totalNeedsRealName: multi ? 2 : 1,
+        totalClaimableCount: 0,
+        activities: [realNameActivity],
+        accounts: (multi ? ['a', 'b'] : ['a']).map((accountId) => ({
+          accountId,
+          needsRealName: true,
+          realNameHint: '每日签到免费额度需要先完成实名认证',
+          activities: [realNameActivity],
+        })),
+      },
+    },
+  });
+  const realNameNodes = elements(realNameTree);
+  assert.equal(realNameNodes.some((node) => node.children?.includes('需实名认证')), false, 'no separate real-name badge');
+  const claimButtons = realNameNodes.filter(
+    (node) => node.type === 'button' && node.children?.includes('立即领取'),
+  );
+  assert.equal(claimButtons.length, multi ? 2 : 1, 'original claim button stays in place');
+  for (const button of claimButtons) {
+    assert.equal(button.props.disabled, true, 'unverified claim button is disabled');
+    assert.equal(button.props.title, '每日签到免费额度需要先完成实名认证');
+  }
+  assert.equal(
+    realNameNodes.some((node) => Array.isArray(node.children) && node.children.join('').includes('请打开 SCNet 客户端')),
+    false,
+    'no long real-name guidance prompt',
+  );
+  const verifyLinks = realNameNodes.filter(
+    (node) =>
+      node.type === 'a' &&
+      node.props?.href === 'https://www.scnet.cn/ui/console/index.html#/personal/system-safe?entry=identity',
+  );
+  assert.equal(verifyLinks.length, multi ? 2 : 1, 'real-name verification link stays beside the claim button');
+  for (const link of verifyLinks) {
+    assert.equal(link.props.target, '_blank');
+    assert.ok(link.props.rel.split(' ').includes('noopener'));
+    assert.equal(link.children.includes('前往实名认证 ↗'), true);
+  }
+}
+console.log('Real-name check keeps the original claim button disabled with a short tooltip and verification link.');
+
 const activeList = [
   { model: 'SCNet-Max', balance: 30000000, expireTime: '2026-12-24 23:59:59' },
   { model: 'GLM-5.3-Flash', balance: 10000000, purchaseCount: 10000000 },
@@ -220,3 +276,14 @@ const badgeElement = badgeGate({ useProjection: () => ({ next: { provider: 'scne
 const badgeButton = badgeElement.type(badgeElement.props);
 assert.ok(elements(badgeButton).some((node) => node.children?.includes('SCNet · acpm79vqc1')));
 console.log('Composer badge follows routed account and shared status updates.');
+
+const realNameBadge = client.__test.composerBadgeView(
+  {
+    ...routedStatus,
+    benefits: { ...routedStatus.benefits, totalNeedsRealName: 1 },
+  },
+  false,
+);
+assert.equal(realNameBadge.label, 'SCNet · acpm79vqc1');
+assert.equal(realNameBadge.title.includes('实名认证'), false);
+console.log('Composer badge stays focused on routed account without real-name prompt.');

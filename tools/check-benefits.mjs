@@ -16,10 +16,13 @@ import {
   formatZeroCreditMessage,
   isDailyTokenActivity,
   isQuotaFailure,
+  isRealNameRequiredMessage,
   modelFreeBalance,
   msUntilNextShanghaiMidnight,
   normalizeAccountRoutingMode,
   parseClaimedStatus,
+  REAL_NAME_REQUIRED_MESSAGE,
+  REAL_NAME_VERIFY_URL,
   safeActivityLink,
   selectAccountForScnetMax,
   shanghaiDateKey,
@@ -111,6 +114,30 @@ try {
     assert.equal(isQuotaFailure({ status: 429, message: 'Too many requests, rate limit' }), false);
     assert.equal(isQuotaFailure({ status: 403, message: 'permission denied' }), false);
     assert.equal(isQuotaFailure({ message: 'Internal Server Error' }), false);
+  });
+  await check('实名认证提示识别与零余量文案使用短提示', () => {
+    assert.equal(isRealNameRequiredMessage('请在「设置-账户」完成实名认证后领取。'), true);
+    assert.equal(isRealNameRequiredMessage('real-name verification required'), true);
+    assert.equal(isRealNameRequiredMessage('仅限活动期间内注册的用户参与'), false);
+    assert.equal(REAL_NAME_REQUIRED_MESSAGE, '每日签到免费额度需要先完成实名认证');
+    assert.equal(REAL_NAME_VERIFY_URL, 'https://www.scnet.cn/ui/console/index.html#/personal/system-safe?entry=identity');
+    const single = formatZeroCreditMessage({
+      available: true,
+      claimableCount: 0,
+      claimedCount: 0,
+      accounts: [{ needsRealName: true }],
+    });
+    assert.ok(single.includes(REAL_NAME_REQUIRED_MESSAGE));
+    assert.equal(single.includes('http'), false);
+    const multi = formatZeroCreditMessage({
+      available: true,
+      totalClaimableCount: 0,
+      totalClaimedCount: 0,
+      totalNeedsRealName: 2,
+      accounts: [{ needsRealName: true }, { needsRealName: true }],
+    });
+    assert.ok(multi.includes(REAL_NAME_REQUIRED_MESSAGE));
+    assert.equal(multi.includes('http'), false);
   });
   await check('modelFreeBalance 只统计目标模型余量，不把其他模型量包算进 SCNet-Max', () => {
     const creditsWithOtherModelOnly = {
@@ -328,6 +355,142 @@ try {
     assert.equal(r.ok, false);
     assert.equal(r.outcome, 'rejected');
     assert.equal(r.error, '今日额度已领完');
+  });
+
+  await check('领取接口返回实名认证要求时返回 real-name-required 与短提示', async () => {
+    globalThis.fetch = async (url) => {
+      if (String(url).endsWith('/claim-and-redeem')) {
+        return jsonResponse({ code: '5002', msg: '请在「设置-账户」完成实名认证后领取。' });
+      }
+      return jsonResponse({ code: '0', data: { activityCode: '8pL1aTrZ', status: 0 } });
+    };
+    const r = await claimActivityOnce({ cookies: { jsessionid: 'a', Token: 'b' }, activityId: '8pL1aTrZ' });
+    assert.equal(r.ok, false);
+    assert.equal(r.outcome, 'real-name-required');
+    assert.equal(r.reason, 'real-name-required');
+    assert.equal(r.error, REAL_NAME_REQUIRED_MESSAGE);
+    assert.equal(r.platformMessage, '请在「设置-账户」完成实名认证后领取。');
+  });
+
+  await check('活动资格要求实名认证时：标记需实名、自动领取跳过', async () => {
+    let claimCalls = 0;
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.endsWith('/acx/operation/market/activity/published/list')) {
+        return jsonResponse({
+          code: '0',
+          data: {
+            records: [
+              {
+                marketActivityId: 'realname-act',
+                activityName: '客户端每日领取Token活动',
+                status: 'enable',
+                activityGoals: '每日免费领 3000 万 Tokens',
+                plainActivityContent: '适用于SCNet-Max模型',
+                contentLinkExtra: '每日领取',
+                hasResource: true,
+                eligible: false,
+                eligibilityReason: '请在「设置-账户」完成实名认证后领取。',
+              },
+            ],
+            pages: 1,
+          },
+        });
+      }
+      if (u.endsWith('/acx/market/coupon/redeem-status')) {
+        return jsonResponse({ code: '0', data: { activityCode: 'realname-act', status: 0 } });
+      }
+      if (u.endsWith('/acx/market/coupon/claim-and-redeem')) {
+        claimCalls += 1;
+        return jsonResponse({ code: '0', data: true });
+      }
+      if (u.includes('/acx/user/customer/group/curuser-group-list')) {
+        return jsonResponse({ code: '0', data: [{ isGroupLeader: 'Leader', accountId: '222' }] });
+      }
+      if (u.endsWith('/acx/charge/account/llmapi/resource/list/statistics')) {
+        return jsonResponse({ code: '0', data: { totalBalance: '0', totalPurchaseCount: '0', totalUsed: '0', list: [] } });
+      }
+      throw new Error(`unexpected url: ${u}`);
+    };
+    const manager = createBenefitsManager({
+      getCookies: () => ({ jsessionid: 'sid-1', Token: 'tok-secret-1' }),
+      autoClaim: true,
+      enableTimer: false,
+    });
+    const res = await manager.refresh({ autoClaimIfEnabled: true });
+    assert.equal(res.ok, true);
+    assert.equal(claimCalls, 0);
+    const snap = manager.snapshot();
+    assert.equal(snap.totalNeedsRealName, 1);
+    assert.equal(snap.needsRealName, true);
+    assert.equal(snap.accounts[0].needsRealName, true);
+    assert.equal(snap.activities[0].needsRealName, true);
+    assert.equal(snap.activities[0].canClaim, false);
+    assert.equal(snap.totalClaimableCount, 0);
+    const msg = formatZeroCreditMessage(snap);
+    assert.ok(msg.includes(REAL_NAME_REQUIRED_MESSAGE));
+    assert.equal(msg.includes('http'), false);
+    manager.dispose();
+  });
+
+  await check('活动显示可领但领取接口要求实名认证：自动领取返回 real-name-required 并记录账号状态', async () => {
+    let claimCalls = 0;
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.endsWith('/acx/operation/market/activity/published/list')) {
+        return jsonResponse({
+          code: '0',
+          data: {
+            records: [
+              {
+                marketActivityId: 'realname-act',
+                activityName: '客户端每日领取Token活动',
+                status: 'enable',
+                activityGoals: '每日免费领 3000 万 Tokens',
+                contentLinkExtra: '每日领取',
+                hasResource: true,
+                eligible: true,
+                eligibilityReason: '面向所有用户',
+              },
+            ],
+            pages: 1,
+          },
+        });
+      }
+      if (u.endsWith('/acx/market/coupon/redeem-status')) {
+        return jsonResponse({ code: '0', data: { activityCode: 'realname-act', status: 0 } });
+      }
+      if (u.endsWith('/acx/market/coupon/claim-and-redeem')) {
+        claimCalls += 1;
+        return jsonResponse({ code: '5002', msg: '请在「设置-账户」完成实名认证后领取。' });
+      }
+      if (u.includes('/acx/user/customer/group/curuser-group-list')) {
+        return jsonResponse({ code: '0', data: [{ isGroupLeader: 'Leader', accountId: '222' }] });
+      }
+      if (u.endsWith('/acx/charge/account/llmapi/resource/list/statistics')) {
+        return jsonResponse({ code: '0', data: { totalBalance: '0', totalPurchaseCount: '0', totalUsed: '0', list: [] } });
+      }
+      throw new Error(`unexpected url: ${u}`);
+    };
+    const manager = createBenefitsManager({
+      getCookies: () => ({ jsessionid: 'sid-1', Token: 'tok-secret-1' }),
+      autoClaim: true,
+      enableTimer: false,
+    });
+    const res = await manager.refresh({ autoClaimIfEnabled: true });
+    assert.equal(res.ok, true);
+    assert.equal(claimCalls, 1);
+    assert.equal(res.autoClaimed.length, 1);
+    assert.equal(res.autoClaimed[0].ok, false);
+    assert.equal(res.autoClaimed[0].outcome, 'real-name-required');
+    assert.equal(res.autoClaimed[0].error, REAL_NAME_REQUIRED_MESSAGE);
+    const snap = manager.snapshot();
+    assert.equal(snap.accounts[0].needsRealName, true);
+    assert.equal(snap.totalNeedsRealName, 1);
+    assert.equal(snap.activities[0].canClaim, false);
+    assert.equal(snap.lastClaim.outcome, 'real-name-required');
+    assert.equal(snap.lastClaim.platformMessage, '请在「设置-账户」完成实名认证后领取。');
+    manager.dispose();
   });
 
   await check('领取接口超时/未确认但复查已领取时判定成功', async () => {
