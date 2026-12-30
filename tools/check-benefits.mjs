@@ -20,12 +20,14 @@ import {
   modelFreeBalance,
   msUntilNextShanghaiMidnight,
   normalizeAccountRoutingMode,
+  normalizeKeepalive,
   parseClaimedStatus,
   REAL_NAME_REQUIRED_MESSAGE,
   REAL_NAME_VERIFY_URL,
   safeActivityLink,
   selectAccountForScnetMax,
   shanghaiDateKey,
+  validateKeepaliveInput,
 } from '../lib/scnet-benefits.js';
 
 let failures = 0;
@@ -912,6 +914,73 @@ try {
     assert.equal(res.credits.earliestScnetMaxExpireTime, '2026-12-24T23:59:59');
     assert.equal(res.credits.activeList.length, 2);
     assert.equal(res.credits.totalRecords, 3);
+  });
+
+  await check('keepalive 参数归一化/校验与 sessionExpired 账号路由保持可用', async () => {
+    assert.deepEqual(normalizeKeepalive(undefined), { intervalHours: 12, jitterMinutes: 240 });
+    assert.deepEqual(normalizeKeepalive({ intervalHours: 8.9, jitterMinutes: 30.5 }), { intervalHours: 8, jitterMinutes: 30 });
+    assert.deepEqual(normalizeKeepalive({ intervalHours: 0, jitterMinutes: 2000 }), { intervalHours: 12, jitterMinutes: 240 });
+    assert.equal(validateKeepaliveInput({ intervalHours: 720, jitterMinutes: 1440 }).ok, true);
+    assert.equal(validateKeepaliveInput({ intervalHours: 721, jitterMinutes: 60 }).ok, false);
+    assert.equal(validateKeepaliveInput({ intervalHours: 12, jitterMinutes: -1 }).ok, false);
+    assert.equal(validateKeepaliveInput({ intervalHours: 12, jitterMinutes: 1441 }).ok, false);
+
+    globalThis.fetch = async () => jsonResponse({ code: '401', msg: '用户未登录!' }, 401);
+    const mgr = createBenefitsManager({
+      getAccounts: () => [
+        {
+          id: 'A',
+          label: '过期但有Key',
+          preferred: true,
+          phase: 'authorized',
+          sessionExpired: true,
+          hasKey: true,
+          cookies: { jsessionid: 's-A', Token: 'tok-A' },
+        },
+        {
+          id: 'B',
+          label: '有余量',
+          preferred: false,
+          phase: 'authorized',
+          sessionExpired: false,
+          hasKey: true,
+          cookies: { jsessionid: 's-B', Token: 'tok-B' },
+        },
+      ],
+      keepalive: { intervalHours: 6, jitterMinutes: 60 },
+      enableTimer: false,
+    });
+    assert.deepEqual(mgr.snapshot().keepalive, { intervalHours: 6, jitterMinutes: 60 });
+    assert.deepEqual(mgr.setKeepalive({ intervalHours: 24, jitterMinutes: 120 }), { intervalHours: 24, jitterMinutes: 120 });
+    assert.equal(mgr.snapshot().accounts[0].sessionExpired, true);
+    assert.equal(mgr.snapshot().accounts[0].usable, true);
+    assert.equal(mgr.snapshot().accounts[0].hasKey, true);
+
+    // 平台返回 401（state.reason === 'expired'）但账号仍有缓存 Key 时，仍可作为兜底路由，不误报 all-exhausted
+    const singleMgr = createBenefitsManager({
+      getAccounts: () => [
+        {
+          id: 'A',
+          label: '会话过期但Key仍有效',
+          preferred: true,
+          phase: 'authorized',
+          sessionExpired: true,
+          hasKey: true,
+          cookies: { jsessionid: 's-A', Token: 'tok-A' },
+        },
+      ],
+      enableTimer: false,
+    });
+    await singleMgr.refresh();
+    const snap = singleMgr.snapshot();
+    assert.equal(snap.accounts[0].reason, 'expired');
+    assert.equal(snap.accounts[0].sessionExpired, true);
+    assert.equal(snap.accounts[0].usable, true);
+    assert.equal(snap.routing.selectedAccountId, 'A');
+    assert.equal(snap.routing.reason, 'fallback-unknown-credits');
+
+    mgr.dispose();
+    singleMgr.dispose();
   });
 
   manager.dispose();

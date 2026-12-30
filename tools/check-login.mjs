@@ -60,6 +60,8 @@ globalThis.fetch = async (input, init = {}) => {
   }
   if (url.includes('/acx/user/users/current-user-info')) {
     if (mode === 'expired-session') return json({ code: '0', data: {} }, { status: 401 });
+    if (mode === 'network-session') throw new TypeError('fetch failed');
+    const headers = mode === 'renew-cookie' ? { 'set-cookie': 'jsessionid=js-renewed-303; Path=/' } : undefined;
     return json({
       code: '0',
       data: {
@@ -67,7 +69,7 @@ globalThis.fetch = async (input, init = {}) => {
         userName: currentMockUser.userName,
         mobilephoneNum: currentMockUser.mobilephoneNum,
       },
-    });
+    }, headers ? { headers } : {});
   }
   if (url.includes('/acx/llm/api-key/createActivityApiKey')) {
     if (mode === 'key-rotation') {
@@ -207,7 +209,7 @@ try {
     check('phase 回到 idle', reloaded.snapshot().phase, 'idle');
   }
 
-  console.log('\n6. 检查登录时为过期模型 Key 换新，并区分平台会话过期');
+  console.log('\n6. 检查登录时为过期模型 Key 换新，会话过期保留 Key（软标记）并支持保活/401 失效');
   {
     const home = tempHome();
     const file = path.join(home, 'scnet-session.json');
@@ -222,15 +224,61 @@ try {
     fs.writeFileSync(file, JSON.stringify({ version: 2, preferredAccountId: '303', accounts: [expiredKeyAccount] }));
     const login = createLoginManager({ env: { DSH_HOME: home } });
     mode = 'key-rotation';
+    currentMockUser = { id: 303, userName: 'accC', mobilephoneNum: '138****0303', apiKey: 'sk-refreshed-3333333333' };
     const refreshed = await login.validate();
     check('有效平台会话校验成功', refreshed.ok, true);
     check('过期 Key 已换新', login.currentKey('303'), 'sk-refreshed-3333333333');
     check('新 Key 有效期已更新', Date.parse(login.listAccounts()[0].expiresAt) > Date.now(), true);
 
+    // 瞬时网络抖动不应打 sessionExpired 软标记，也不破坏现有 Key
+    mode = 'network-session';
+    const netValidate = await login.validate();
+    check('网络异常返回 ok=false', netValidate.ok, false);
+    check('网络异常不打 sessionExpired', login.listAccounts()[0].sessionExpired, false);
+    check('网络异常保留现有 phase=authorized', login.listAccounts()[0].phase, 'authorized');
+    check('网络异常保留现有 Key', login.currentKey('303'), 'sk-refreshed-3333333333');
+    const netEnsure = await login.ensureKey(undefined, '303');
+    check('ensureKey 网络异常仍返回现有 Key', netEnsure, 'sk-refreshed-3333333333');
+    check('ensureKey 网络异常不打 sessionExpired', login.listAccounts()[0].sessionExpired, false);
+
+    // 平台会话 401：有缓存 Key 时保留 phase=authorized + sessionExpired=true（重启保持）
     mode = 'expired-session';
     const expired = await login.validate();
     check('平台会话 401 明确识别过期', expired.results[0].reason, 'expired');
-    check('平台会话过期写入账号 phase', login.listAccounts()[0].phase, 'expired');
+    check('有缓存 Key 时保持 phase=authorized', login.listAccounts()[0].phase, 'authorized');
+    check('有缓存 Key 时设置 sessionExpired=true', login.listAccounts()[0].sessionExpired, true);
+    check('有缓存 Key 时保留 Key 不清空', login.currentKey('303'), 'sk-refreshed-3333333333');
+    check('ensureKey 在会话过期时仍返回缓存 Key', await login.ensureKey(undefined, '303'), 'sk-refreshed-3333333333');
+    const reloadedSoft = createLoginManager({ env: { DSH_HOME: home } });
+    check('重启后 sessionExpired 软标记保持', reloadedSoft.listAccounts()[0].sessionExpired, true);
+    check('重启后仍保持 authorized', reloadedSoft.listAccounts()[0].phase, 'authorized');
+
+    // keepAlive：会话恢复后回写续发 Cookie 并清除 sessionExpired 软标记
+    mode = 'renew-cookie';
+    const ka = await reloadedSoft.keepAlive(undefined, '303');
+    check('keepAlive 成功', ka.ok, true);
+    check('keepAlive 回写续发 Cookie', reloadedSoft.currentCookies('303').jsessionid, 'js-renewed-303');
+    check('keepAlive 清除 sessionExpired', reloadedSoft.listAccounts()[0].sessionExpired, false);
+
+    // invalidateKey：清空 Key 且置 phase=failed；无 Key + 会话过期 → phase=expired
+    await reloadedSoft.invalidateKey(undefined, '303');
+    check('invalidateKey 清空 apiKey', reloadedSoft.currentKey('303'), undefined);
+    check('invalidateKey 置 phase=failed', reloadedSoft.listAccounts()[0].phase, 'failed');
+    check('invalidateKey 清除 sessionExpired', reloadedSoft.listAccounts()[0].sessionExpired, false);
+
+    // 无 Key 时 keepAlive 重取新 Key 应恢复 phase=authorized
+    mode = 'key-rotation';
+    const kaRecovered = await reloadedSoft.keepAlive(undefined, '303');
+    check('无 Key 时 keepAlive 重取成功', kaRecovered.ok, true);
+    check('无 Key 时 keepAlive renewed=true', kaRecovered.renewed, true);
+    check('无 Key 时 keepAlive 恢复 phase=authorized', reloadedSoft.listAccounts()[0].phase, 'authorized');
+    check('无 Key 时 keepAlive 写入新 Key', reloadedSoft.currentKey('303'), 'sk-refreshed-3333333333');
+
+    // 再次失效后遇到会话过期：ensureKey 返回 undefined 并置 phase=expired
+    await reloadedSoft.invalidateKey(undefined, '303');
+    mode = 'expired-session';
+    check('无 Key 且会话过期时 ensureKey 返回 undefined', await reloadedSoft.ensureKey(undefined, '303'), undefined);
+    check('无 Key 且会话过期时置 phase=expired', reloadedSoft.listAccounts()[0].phase, 'expired');
   }
 } finally {
   globalThis.fetch = realFetch;

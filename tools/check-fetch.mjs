@@ -290,5 +290,105 @@ console.log('\n10. sanitizePiContext：修 content 块缺失字段导致的 unde
   expect('withSanitizedContext.stream 也净化', seen.messages[0].content[0].text, '');
 }
 
+console.log('\n11. 401 自愈：重取 Key 重试一次，且保留 SSE 中断包装与错误归一化');
+{
+  // (a) 401 -> 调 onUnauthorized -> 替换 Authorization 头 -> 重试返回 200
+  let calls = 0;
+  let seenAuth = [];
+  let seenSignal;
+  const controller = new AbortController();
+  const wrapped = createRetryFriendlyFetch({
+    onUnauthorized: async ({ signal }) => {
+      seenSignal = signal;
+      return 'sk-new-key';
+    },
+    fetchImpl: async (input, init) => {
+      calls += 1;
+      seenAuth.push(new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)).get('authorization'));
+      if (calls === 1) return jsonResponse(401, { error: { message: 'invalid key' } });
+      return jsonResponse(200, { ok: true });
+    },
+  });
+  const res = await wrapped(new Request('https://example.invalid/chat', {
+    method: 'POST',
+    headers: { authorization: 'Bearer sk-old-key' },
+  }), { signal: controller.signal });
+  expect('401 重试后返回 200', res.status, 200);
+  expect('共请求 2 次', calls, 2);
+  expect('请求头已替换为新 Key', seenAuth, ['Bearer sk-old-key', 'Bearer sk-new-key']);
+  expect('onUnauthorized 收到 signal', seenSignal === controller.signal, true);
+}
+{
+  // (b) 401 重试返回 200 SSE 流仍经过 withInterruptionAwareBody
+  let calls = 0;
+  let interrupted = false;
+  const wrapped = createRetryFriendlyFetch({
+    onUnauthorized: async () => 'sk-new-key',
+    onInterrupt: () => { interrupted = true; },
+    fetchImpl: async () => {
+      calls += 1;
+      if (calls === 1) return jsonResponse(401, { error: { message: 'invalid key' } });
+      const sse = [
+        'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n',
+        'data: {"error":{"message":"The response stream was interrupted.","type":"server_error"}}\n\n',
+      ].join('');
+      return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    },
+  });
+  const res = await wrapped('https://example.invalid/chat', { headers: { authorization: 'Bearer sk-old' } });
+  const text = await res.text();
+  expect('SSE 重试仍走中断改写回调', interrupted, true);
+  expect('SSE 错误帧已改写为 TRANSPORT 可识别文案', /stream ended before completion/i.test(text), true);
+}
+{
+  // (c) 401 重试返回 503/10008 仍经过错误归一化
+  let calls = 0;
+  const wrapped = createRetryFriendlyFetch({
+    onUnauthorized: async () => 'sk-new-key',
+    fetchImpl: async () => {
+      calls += 1;
+      if (calls === 1) return jsonResponse(401, { error: { message: 'invalid key' } });
+      return jsonResponse(503, { error: { message: 'routing changed', type: 'invalid_request_error', code: '10008' } });
+    },
+  });
+  const res = await wrapped('https://example.invalid/chat', { body: '{"a":1}' });
+  const parsed = await res.json();
+  expect('重试后 503 状态保留', res.status, 503);
+  expect('重试后 503/10008 归一化为 api_error', parsed.error.type, 'api_error');
+}
+{
+  // (d) onUnauthorized 返回 undefined → 原样返回 401
+  let calls = 0;
+  const wrapped = createRetryFriendlyFetch({
+    onUnauthorized: async () => undefined,
+    fetchImpl: async () => {
+      calls += 1;
+      return jsonResponse(401, { error: { message: 'expired' } });
+    },
+  });
+  const res = await wrapped('https://example.invalid/chat', {});
+  expect('无替代 Key 原样返回 401', res.status, 401);
+  expect('只发 1 次请求', calls, 1);
+}
+{
+  // (e) 401 重试后仍返回 401 → 只调一次 onUnauthorized，不死循环
+  let calls = 0;
+  let unauthCalls = 0;
+  const wrapped = createRetryFriendlyFetch({
+    onUnauthorized: async () => {
+      unauthCalls += 1;
+      return 'sk-still-bad';
+    },
+    fetchImpl: async () => {
+      calls += 1;
+      return jsonResponse(401, { error: { message: 'revoked' } });
+    },
+  });
+  const res = await wrapped('https://example.invalid/chat', {});
+  expect('持续 401 最终返回 401', res.status, 401);
+  expect('onUnauthorized 仅调用 1 次', unauthCalls, 1);
+  expect('共请求 2 次不死循环', calls, 2);
+}
+
 console.log(failures === 0 ? '\n全部通过' : `\n失败 ${failures} 项`);
 process.exitCode = failures === 0 ? 0 : 1;

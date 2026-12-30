@@ -287,3 +287,71 @@ const realNameBadge = client.__test.composerBadgeView(
 assert.equal(realNameBadge.label, 'SCNet · acpm79vqc1');
 assert.equal(realNameBadge.title.includes('实名认证'), false);
 console.log('Composer badge stays focused on routed account without real-name prompt.');
+
+// Keepalive card renders in both single-account and multi-account modes with styled inputs.
+for (const multi of [false, true]) {
+  const kaTree = benefitsComponent.type({
+    data: {
+      benefits: {
+        available: true,
+        keepalive: { intervalHours: 8, jitterMinutes: 120 },
+        accounts: (multi ? ['a', 'b'] : ['a']).map((accountId) => ({
+          accountId,
+          label: `acc-${accountId}`,
+          activities: [],
+          ...(accountId === 'a' ? { reason: 'expired', sessionExpired: true } : {}),
+        })),
+      },
+    },
+  });
+  const kaNodes = elements(kaTree);
+  const kaCard = kaNodes.find((node) => node.props?.key === 'keepalive-card');
+  assert.ok(kaCard, `keepalive-card renders in ${multi ? 'multi' : 'single'}-account mode`);
+  const numberInputs = elements(kaCard).filter((node) => node.type === 'input' && node.props?.type === 'number');
+  assert.equal(numberInputs.length, 2, 'keepalive-card has 2 number inputs');
+  for (const input of numberInputs) {
+    assert.ok(input.props?.style?.border, 'keepalive input includes border style from styles.input');
+    assert.ok(input.props?.['aria-label'], 'keepalive input includes aria-label');
+  }
+  if (multi) {
+    const amberBadge = kaNodes.find(
+      (node) => node.type === 'span' && node.children?.includes('会话已过期 · Key 仍有效'),
+    );
+    assert.ok(amberBadge, 'BenefitsGroup shows sessionExpired badge even when reason === expired');
+    assert.equal(amberBadge.props.style.color, '#d97706', 'BenefitsGroup sessionExpired badge is amber');
+  }
+}
+
+const softExpiredLoginData = {
+  registered: true,
+  credential: { source: 'login', maskedKey: 'sk-…' },
+  login: {
+    phase: 'authorized',
+    accounts: [
+      {
+        id: 'acc-1',
+        label: 'acc-one',
+        preferred: true,
+        phase: 'authorized',
+        sessionExpired: true,
+        maskedKey: 'sk-…',
+      },
+    ],
+  },
+};
+const softExpiredNodes = elements(loginComponent.type({ data: softExpiredLoginData }));
+const softExpiredBadge = softExpiredNodes.find(
+  (node) => node.type === 'span' && node.children?.includes('会话已过期 · Key 仍有效'),
+);
+assert.ok(softExpiredBadge, 'LoginGroup renders sessionExpired badge');
+assert.equal(softExpiredBadge.props.style.color, '#d97706', 'LoginGroup sessionExpired badge is amber');
+assert.ok(
+  softExpiredNodes.some((node) => node.type === 'button' && node.children?.includes('续期会话')),
+  'LoginGroup shows renew session button for sessionExpired account',
+);
+assert.equal(
+  softExpiredNodes.some((node) => node.props?.key === 'form-panel'),
+  false,
+  'LoginGroup does not auto-expand login form for sessionExpired account',
+);
+console.log('Keepalive card (single/multi) and sessionExpired amber badge checks passed.');
